@@ -1,0 +1,37 @@
+{
+  "name": "bitlens",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chrome DevTools for neural network quantization: Python profiler + zero-backend web studio.",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "npx serve out",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "python:test": "cd python && python3 -m pytest tests/ -q",
+    "python:demo": "cd python && PYTHONPATH=. python3 -m bitlens.cli demo --export ../download/demo.bitlens.json --html ../download/demo-report.html",
+    "python:targets": "cd python && PYTHONPATH=. python3 -m bitlens.cli targets",
+    "profiles:generate": "python3 scripts/generate_preloaded_profiles.py"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.525.0",
+    "next": "^16.1.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwind-merge": "^3.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "26.6.5",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "^16.1.1",
+    "tailwindcss": "^4",
+    "tailwindcss-animate": "^1.0.7",
+    "tw-animate-css": "^1.3.5",
+    "typescript": "^5"
+  }
+}
