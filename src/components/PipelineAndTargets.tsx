@@ -36,7 +36,7 @@ export function PipelineAndTargets({
   return (
     <>
       {/* CALIBRATION ARCHITECTURE */}
-      <section id="pipeline" className="mx-auto max-w-[1520px] px-4 py-14 sm:px-6">
+      <section id="pipeline" className="mx-auto max-w-[1520px] scroll-mt-16 px-4 py-14 sm:px-6">
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
           <div>
             <h2 className="font-display text-2xl font-bold tracking-tight text-[#f2f5fc] sm:text-3xl">
@@ -171,7 +171,7 @@ export function PipelineAndTargets({
       {/* INTERACTIVE SILICON TARGET MATRIX */}
       <section
         id="targets"
-        className="mx-auto max-w-[1520px] border-t border-[#161f36] px-4 py-14 sm:px-6"
+        className="mx-auto max-w-[1520px] scroll-mt-16 border-t border-[#161f36] px-4 py-16 pb-20 sm:px-6"
       >
         <div className="flex flex-wrap items-end justify-between gap-4 pb-6">
           <div>

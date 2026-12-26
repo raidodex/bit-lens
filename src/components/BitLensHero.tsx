@@ -277,7 +277,7 @@ export function BitLensHero({
   return (
     <section
       id="hero"
-      className="relative overflow-hidden border-b border-[#17213a] pb-16 pt-12 lg:pb-20 lg:pt-16"
+      className="relative overflow-hidden scroll-mt-16 border-b border-[#17213a] pb-16 pt-12 lg:pb-20 lg:pt-16"
     >
       <div className="relative mx-auto grid max-w-[1520px] grid-cols-1 items-center gap-10 px-4 sm:px-6 lg:grid-cols-[minmax(0,1.02fr)_minmax(0,1fr)]">
         {/* Left: Sharp editorial engineering thesis */}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ArrowDown, Menu } from "lucide-react";
 import { BitLensLogo } from "@/components/BitLensLogo";
 
@@ -27,31 +27,80 @@ export function RaidoMark({ className = "size-4" }: { className?: string }) {
 
 export function StudioNav() {
   const [activeId, setActiveId] = useState("hero");
+  const manualLockUntilRef = useRef(0);
 
   useEffect(() => {
-    const sections = NAV_ITEMS.map((item) => document.getElementById(item.id)).filter(
-      (el): el is HTMLElement => Boolean(el),
-    );
-    if (!sections.length) return;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setActiveId(entry.target.id);
-          }
+    let raf = 0;
+
+    const computeActive = () => {
+      if (Date.now() < manualLockUntilRef.current) return;
+
+      const sections = NAV_ITEMS.map((item) => document.getElementById(item.id)).filter(
+        (el): el is HTMLElement => Boolean(el),
+      );
+      if (!sections.length) return;
+
+      // Measure overlap with the upper-half reading band below the 56px sticky header.
+      const bandTop = 64;
+      const bandBottom = Math.max(bandTop + 160, Math.round(window.innerHeight * 0.52));
+
+      let bestId = sections[0].id;
+      let bestOverlap = -1;
+
+      for (const s of sections) {
+        const r = s.getBoundingClientRect();
+        const overlap = Math.max(0, Math.min(r.bottom, bandBottom) - Math.max(r.top, bandTop));
+        if (overlap > bestOverlap) {
+          bestOverlap = overlap;
+          bestId = s.id;
         }
-      },
-      { rootMargin: "-30% 0px -55% 0px", threshold: 0.01 },
-    );
-    for (const s of sections) obs.observe(s);
-    return () => obs.disconnect();
+      }
+
+      // When scrolled to the very bottom and Targets is squarely in the upper half, highlight Targets.
+      const atBottom =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 16;
+      const targetsEl = document.getElementById("targets");
+      if (atBottom && targetsEl && targetsEl.getBoundingClientRect().top <= window.innerHeight * 0.55) {
+        bestId = "targets";
+      } else if (bestOverlap === 0) {
+        const probeY = bandTop + 120;
+        for (const s of sections) {
+          if (s.getBoundingClientRect().top <= probeY) bestId = s.id;
+        }
+      }
+
+      setActiveId((prev) => (prev === bestId ? prev : bestId));
+    };
+
+    const onScroll = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        computeActive();
+      });
+    };
+
+    computeActive();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
   }, []);
+
+  const selectNav = (id: string) => {
+    manualLockUntilRef.current = Date.now() + 900;
+    setActiveId(id);
+  };
 
   return (
     <header className="sticky top-0 z-50 border-b border-[#19233c] bg-[#05070e]/85 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-[1520px] items-center justify-between gap-4 px-4 sm:px-6">
         <a
           href="#hero"
+          onClick={() => selectNav("hero")}
           className="group flex items-center gap-2.5 text-[#f2f5fc] transition-colors hover:text-[#c7e2ff]"
         >
           <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#243252] bg-[#070b15] transition-colors group-hover:border-[#7eb6ff]/70">
@@ -72,6 +121,7 @@ export function StudioNav() {
               <a
                 key={item.id}
                 href={`#${item.id}`}
+                onClick={() => selectNav(item.id)}
                 aria-current={active ? "page" : undefined}
                 className={`relative rounded-md px-3 py-1.5 font-mono text-xs transition-colors ${
                   active
@@ -146,6 +196,7 @@ export function StudioNav() {
                 <a
                   href={`#${item.id}`}
                   onClick={() => {
+                    selectNav(item.id);
                     const pop = document.getElementById("bitlens-mobile-menu") as
                       | (HTMLElement & { hidePopover?: () => void })
                       | null;

@@ -154,7 +154,7 @@ export default function BitLensStudioPage() {
         />
 
         {/* LIVE INTERACTIVE WORKBENCH */}
-        <section id="studio" className="mx-auto max-w-[1520px] px-4 pt-12 pb-6 sm:px-6">
+        <section id="studio" className="mx-auto max-w-[1520px] scroll-mt-16 px-4 pt-12 pb-6 sm:px-6">
           <div className="flex flex-wrap items-end justify-between gap-4 pb-5">
             <div>
               <h2 className="font-display text-2xl font-bold tracking-tight text-[#f2f5fc] sm:text-3xl">
