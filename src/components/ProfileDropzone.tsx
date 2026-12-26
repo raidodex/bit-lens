@@ -9,7 +9,7 @@
  * rejections surface as inline error toasts.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState, type RefObject } from "react";
 import { PRELOADED_MODELS } from "@/data/preloaded-profiles";
 import { parseBitLensProfile, type BitLensProfile } from "@/types/bitlens-schema";
 
@@ -21,6 +21,7 @@ interface ProfileDropzoneProps {
   onSelectModel: (id: string) => void;
   onLoadProfile: (profile: BitLensProfile, fileName: string) => void;
   onError: (message: string) => void;
+  fileInputRef: RefObject<HTMLInputElement | null>;
 }
 
 export function ProfileDropzone({
@@ -29,9 +30,9 @@ export function ProfileDropzone({
   onSelectModel,
   onLoadProfile,
   onError,
+  fileInputRef,
 }: ProfileDropzoneProps) {
   const [dragging, setDragging] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const handleFile = useCallback(
     (file: File) => {
@@ -85,12 +86,12 @@ export function ProfileDropzone({
 
   return (
     <div className="flex items-center gap-2">
-      <label className="group relative flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition-colors hover:border-cyan-600 hover:text-cyan-300 cursor-pointer">
-        <FolderOpen className="size-3.5 text-slate-400 group-hover:text-cyan-400" aria-hidden />
+      <label className="group relative flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#223052] bg-[#070b15] px-2.5 py-1.5 text-[11px] font-medium text-[#dbe4f7] transition-colors hover:border-[#3fd8f0]/60 hover:text-[#3fd8f0]">
+        <FolderOpen className="size-3.5 text-[#8ea0c2] group-hover:text-[#3fd8f0]" aria-hidden />
         <span className="max-w-44 truncate font-mono" title={profileName}>
           {profileName}
         </span>
-        <RefreshCw className="size-3 text-slate-600" aria-hidden />
+        <RefreshCw className="size-3 text-[#788aa8]" aria-hidden />
         <select
           value={activeModelId}
           onChange={(e) => onSelectModel(e.target.value)}
@@ -110,14 +111,14 @@ export function ProfileDropzone({
 
       <button
         type="button"
-        onClick={() => inputRef.current?.click()}
-        className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-cyan-600 hover:text-cyan-300"
+        onClick={() => fileInputRef.current?.click()}
+        className="flex items-center gap-1.5 rounded-lg border border-[#223052] bg-[#070b15] px-2.5 py-1.5 font-mono text-[11px] font-medium text-[#dbe4f7] transition-colors hover:border-[#3fd8f0]/60 hover:text-[#3fd8f0]"
       >
         <FileUp className="size-3.5" aria-hidden />
         Load
       </button>
       <input
-        ref={inputRef}
+        ref={fileInputRef}
         type="file"
         accept=".json,application/json"
         className="hidden"
@@ -129,12 +130,14 @@ export function ProfileDropzone({
       />
 
       {dragging && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm">
-          <div className="flex flex-col items-center gap-3 rounded-xl border-2 border-dashed border-cyan-500 bg-slate-900/90 px-16 py-12">
-            <FileUp className="size-10 text-cyan-400" aria-hidden />
-            <p className="text-sm font-semibold text-cyan-200">Drop .bitlens.json to load</p>
-            <p className="text-[11px] text-slate-400">
-              Profiles exported by <code className="font-mono">bitlens profile --export</code>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060d]/85 backdrop-blur-sm">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-[#3fd8f0] bg-[#0a0f1e]/95 px-16 py-12 shadow-2xl">
+            <FileUp className="size-10 text-[#3fd8f0]" aria-hidden />
+            <p className="font-display text-base font-bold text-[#f2f5fc]">
+              Drop .bitlens.json to load
+            </p>
+            <p className="font-mono text-xs text-[#9fb0ce]">
+              Profiles exported by <code>bitlens profile --export</code>
             </p>
           </div>
         </div>

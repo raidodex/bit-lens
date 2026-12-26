@@ -125,22 +125,22 @@ export function LayerPrecisionTable({
   const gridRef = useRef<HTMLDivElement>(null);
 
   return (
-    <section className="flex min-w-0 flex-col rounded-lg border border-slate-800 bg-slate-900/60">
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2">
-        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+    <section className="bl-panel flex min-w-0 flex-col rounded-xl overflow-hidden">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#19233c] px-4 py-2.5">
+        <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#b5c4df]">
           Mixed-Precision Sandbox
         </h2>
         <div className="relative ml-2">
-          <Search className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-slate-600" aria-hidden />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3 -translate-y-1/2 text-[#788aa8]" aria-hidden />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="filter layers..."
-            className="h-6 w-44 rounded border border-slate-700 bg-slate-950 pl-7 pr-2 font-mono text-[11px] text-slate-200 placeholder:text-slate-600 focus:border-cyan-600 focus:outline-none"
+            className="h-7 w-48 rounded-md border border-[#223052] bg-[#060913] pl-7 pr-2.5 font-mono text-[11px] text-[#f2f5fc] placeholder:text-[#788aa8] focus:border-[#3fd8f0] focus:outline-none"
             aria-label="Filter layers by name or type"
           />
         </div>
-        <div className="flex overflow-hidden rounded border border-slate-700">
+        <div className="flex overflow-hidden rounded-lg border border-[#223052] bg-[#060913]">
           {(
             [
               ["all", "All"],
@@ -152,38 +152,38 @@ export function LayerPrecisionTable({
               key={value}
               type="button"
               onClick={() => setFilter(value)}
-              className={`px-2 py-0.5 text-[10px] font-medium transition-colors ${
+              className={`px-2.5 py-1 font-mono text-[10px] font-medium transition-colors ${
                 filter === value
-                  ? "bg-slate-700 text-slate-100"
-                  : "bg-slate-900 text-slate-500 hover:text-slate-300"
+                  ? "bg-[#15203a] text-[#3fd8f0]"
+                  : "text-[#8ea0c2] hover:text-[#f2f5fc]"
               }`}
             >
               {label}
             </button>
           ))}
         </div>
-        <span className="ml-auto font-mono text-[10px] text-slate-600">
+        <span className="ml-auto font-mono text-[10.5px] text-[#8ea0c2]">
           {rows.length} / {profile.layers.length} layers
         </span>
       </div>
 
-      <div className="overflow-x-auto">
-        <div className="min-w-[720px]">
-          <div className="grid grid-cols-[28px_minmax(180px,1.5fr)_90px_70px_64px_56px_80px_76px_76px_190px] items-center border-b border-slate-800 bg-slate-900 px-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+      <div className="overflow-x-auto bg-[#060913]">
+        <div className="min-w-[740px]">
+          <div className="grid grid-cols-[28px_minmax(180px,1.5fr)_90px_70px_64px_56px_80px_76px_76px_196px] items-center border-b border-[#19233c] bg-[#0a0f1d] px-3 font-mono text-[10px] font-semibold uppercase tracking-wide text-[#8ea0c2]">
             {COLUMNS.map((col) => (
               <button
                 key={col.key}
                 type="button"
                 onClick={() => toggleSort(col.key)}
-                className={`flex items-center gap-0.5 px-1 py-1.5 text-left hover:text-slate-300 ${col.className}`}
+                className={`flex items-center gap-0.5 px-1 py-2 text-left hover:text-[#f2f5fc] ${col.className}`}
               >
                 {col.label}
-                <span className={`text-[8px] ${sortKey === col.key ? "text-cyan-400" : "text-slate-700"}`}>
+                <span className={`text-[8px] ${sortKey === col.key ? "text-[#3fd8f0]" : "text-[#4c5e82]"}`}>
                   {sortKey === col.key ? (sortAsc ? "▲" : "▼") : "▲"}
                 </span>
               </button>
             ))}
-            <div className="px-1 py-1.5 text-center">precision</div>
+            <div className="px-1 py-2 text-center">precision</div>
           </div>
 
           <div
@@ -204,53 +204,53 @@ export function LayerPrecisionTable({
                     key={layer.index}
                     role="row"
                     aria-selected={selected}
-                    className={`grid cursor-pointer grid-cols-[28px_minmax(180px,1.5fr)_90px_70px_64px_56px_80px_76px_76px_190px] items-center border-b border-slate-800/60 px-2 font-mono text-[11px] tabular-nums transition-colors ${
+                    className={`grid cursor-pointer grid-cols-[28px_minmax(180px,1.5fr)_90px_70px_64px_56px_80px_76px_76px_196px] items-center border-b border-[#141d33]/70 px-3 font-mono text-[11px] tabular-nums transition-colors ${
                       selected
-                        ? "bg-cyan-950/50"
+                        ? "bg-[#0e1b33]"
                         : rowIndex % 2 === 0
-                          ? "bg-slate-900/30 hover:bg-slate-800/60"
-                          : "hover:bg-slate-800/60"
+                          ? "bg-[#080c17] hover:bg-[#10182d]"
+                          : "hover:bg-[#10182d]"
                     }`}
                     style={{ position: "absolute", top: rowIndex * ROW_HEIGHT, height: ROW_HEIGHT, width: "100%" }}
                     onClick={() => onSelectLayer(layer.index)}
                   >
-                    <div className="px-1 text-right text-slate-500">{layer.index}</div>
+                    <div className="px-1 text-right text-[#788aa8]">{layer.index}</div>
                     <div className="flex min-w-0 items-center gap-1 px-1">
                       {layer.isOutlierSensitive && (
-                        <TriangleAlert className="size-3 shrink-0 text-rose-400" aria-hidden />
+                        <TriangleAlert className="size-3 shrink-0 text-[#fb7185]" aria-hidden />
                       )}
                       <span
-                        className={`truncate ${selected ? "text-cyan-300" : "text-slate-200"}`}
+                        className={`truncate ${selected ? "text-[#3fd8f0] font-semibold" : "text-[#e4ecfb]"}`}
                         title={layer.name}
                       >
                         {layer.name}
                       </span>
                     </div>
-                    <div className="truncate px-1 text-slate-500">{layer.moduleType}</div>
-                    <div className="px-1 text-right text-slate-400">{fmtCompact(layer.paramCount)}</div>
+                    <div className="truncate px-1 text-[#8ea0c2]">{layer.moduleType}</div>
+                    <div className="px-1 text-right text-[#a7b6d2]">{fmtCompact(layer.paramCount)}</div>
                     <div
                       className={`px-1 text-right ${
-                        layer.activationDist.outlierRatio > 20 ? "text-rose-400" : "text-slate-400"
+                        layer.activationDist.outlierRatio > 20 ? "text-[#fb7185]" : "text-[#a7b6d2]"
                       }`}
                     >
                       {layer.activationDist.outlierRatio.toFixed(1)}
                     </div>
                     <div
                       className={`px-1 text-right ${
-                        layer.activationDist.kurtosis > 15 ? "text-amber-400" : "text-slate-400"
+                        layer.activationDist.kurtosis > 15 ? "text-[#ff9e2c]" : "text-[#a7b6d2]"
                       }`}
                     >
                       {layer.activationDist.kurtosis.toFixed(1)}
                     </div>
                     <div
-                      className={`px-1 text-right ${
-                        sqnr >= 30 ? "text-emerald-400" : sqnr >= 18 ? "text-amber-400" : "text-rose-400"
+                      className={`px-1 text-right font-semibold ${
+                        sqnr >= 30 ? "text-[#3ee6a8]" : sqnr >= 18 ? "text-[#ff9e2c]" : "text-[#fb7185]"
                       }`}
                     >
                       {fmtDb(sqnr)}
                     </div>
-                    <div className="px-1 text-right text-slate-300">{fmtBytes(flash)}</div>
-                    <div className="px-1 text-right text-slate-300">{fmtBytes(sram)}</div>
+                    <div className="px-1 text-right text-[#dbe4f7]">{fmtBytes(flash)}</div>
+                    <div className="px-1 text-right text-[#dbe4f7]">{fmtBytes(sram)}</div>
                     <div className="flex items-center justify-center gap-0.5 px-1">
                       {PRECISION_MODES.map((m) => {
                         const active = mode === m;
@@ -268,7 +268,7 @@ export function LayerPrecisionTable({
                             className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition-all ${
                               active
                                 ? classes.pill
-                                : "border-transparent bg-slate-900 text-slate-600 hover:border-slate-600 hover:text-slate-300"
+                                : "border-transparent bg-[#0a0f1c] text-[#788aa8] hover:border-[#2c3d64] hover:text-[#f2f5fc]"
                             }`}
                           >
                             {m}

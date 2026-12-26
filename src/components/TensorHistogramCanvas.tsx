@@ -152,7 +152,7 @@ function HistogramPanel({
     const yOf = (c: number) => pad.t + plotH - (Math.log10(c + 1) / Math.log10(maxC + 1)) * plotH;
 
     // faint vertical gridlines at quarter positions
-    ctx.strokeStyle = "rgba(30,41,59,0.7)";
+    ctx.strokeStyle = "rgba(38,54,89,0.45)";
     for (let g = 1; g < 4; g += 1) {
       const gx = pad.l + (plotW * g) / 4;
       ctx.beginPath();
@@ -161,13 +161,11 @@ function HistogramPanel({
       ctx.stroke();
     }
 
-    // clipping zone outside the [p00.1, p99.9] robust range; zones are
-    // bounded by the actual data range so widened constant-tensor
-    // histograms never shade a false region
+    // clipping zone outside the [p00.1, p99.9] robust range
     const { lo: clipLo, hi: clipHi } = clipBoundsOf(dist);
     const dataLo = Math.max(lo, dist.min);
     const dataHi = Math.min(hi, dist.max);
-    ctx.fillStyle = "rgba(244,63,94,0.10)";
+    ctx.fillStyle = "rgba(251,113,133,0.10)";
     if (clipLo > dataLo) {
       ctx.fillRect(xOf(dataLo), pad.t, Math.max(0, xOf(clipLo) - xOf(dataLo)), plotH);
     }
@@ -177,7 +175,7 @@ function HistogramPanel({
 
     // histogram bars
     const bw = plotW / counts.length;
-    ctx.fillStyle = "rgba(71,85,105,0.9)";
+    ctx.fillStyle = "rgba(63, 86, 128, 0.88)";
     counts.forEach((c, i) => {
       const x0 = pad.l + i * bw;
       const y = yOf(c);
@@ -225,13 +223,13 @@ function HistogramPanel({
 
     // axis labels
     ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = "#a7b6d2";
     ctx.textAlign = "left";
     ctx.fillText(lo.toFixed(3), pad.l, h - 5);
     ctx.textAlign = "right";
     ctx.fillText(hi.toFixed(3), pad.l + plotW, h - 5);
     ctx.textAlign = "center";
-    ctx.fillStyle = "#64748b";
+    ctx.fillStyle = "#788aa8";
     ctx.fillText("log10 frequency", pad.l + plotW / 2, h - 5);
   }, [dims, dist, grid, mode]);
 
@@ -254,12 +252,12 @@ function HistogramPanel({
   return (
     <div ref={wrapRef} className="min-w-0 flex-1">
       <div className="flex items-center justify-between gap-2 pb-1.5">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#99aac8]">
           {title}
         </span>
         <span
-          className={`font-mono text-[10px] tabular-nums ${
-            sqnrDb >= 30 ? "text-emerald-400" : sqnrDb >= 20 ? "text-amber-400" : "text-rose-400"
+          className={`font-mono text-[10.5px] font-semibold tabular-nums ${
+            sqnrDb >= 30 ? "text-[#3ee6a8]" : sqnrDb >= 20 ? "text-[#ff9e2c]" : "text-[#fb7185]"
           }`}
         >
           {mode} SQNR {fmtDb(sqnrDb)}
@@ -269,9 +267,9 @@ function HistogramPanel({
         ref={canvasRef}
         role="img"
         aria-label={`${title} histogram with ${mode} quantization grid`}
-        className="block w-full rounded-md border border-slate-800 bg-slate-950"
+        className="bl-well block w-full rounded-lg"
       />
-      <div className="flex items-center justify-between gap-2 pt-1 font-mono text-[10px] text-slate-500">
+      <div className="flex items-center justify-between gap-2 pt-1.5 font-mono text-[10px] text-[#8ea0c2]">
         <span>
           clip [{clipBoundsOf(dist).lo.toPrecision(3)}, {" "}
           {clipBoundsOf(dist).hi.toPrecision(3)}] / absmax {dist.absMax.toPrecision(3)}
@@ -287,7 +285,7 @@ function HistogramPanel({
 export function TensorHistogramCanvas({ layer, mode }: TensorHistogramCanvasProps) {
   if (!layer) {
     return (
-      <section className="flex min-h-56 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/60 p-6 text-center text-[11px] text-slate-500">
+      <section className="bl-panel flex min-h-56 items-center justify-center rounded-xl p-6 text-center font-mono text-xs text-[#8ea0c2]">
         Select a layer in the flamegraph or table to inspect its tensor distributions.
       </section>
     );
@@ -295,13 +293,13 @@ export function TensorHistogramCanvas({ layer, mode }: TensorHistogramCanvasProp
   const weightMetrics = layer.metricsByPrecision[mode];
   const actMetrics = layer.metricsByPrecision[mode];
   return (
-    <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2">
-        <h2 className="font-mono text-[12px] font-semibold text-cyan-300">
+    <section className="bl-panel rounded-xl p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#19233c] pb-2.5 mb-3">
+        <h2 className="font-mono text-xs font-semibold text-[#3fd8f0]">
           [{layer.index}] {layer.name}
-          <span className="ml-2 text-[10px] font-normal text-slate-500">{layer.moduleType}</span>
+          <span className="ml-2 text-[10.5px] font-normal text-[#8ea0c2]">{layer.moduleType}</span>
         </h2>
-        <span className="font-mono text-[10px] text-slate-500">
+        <span className="font-mono text-[10.5px] text-[#8ea0c2]">
           {layer.paramCount.toLocaleString("en-US")} params / shape [
           {layer.weightDist.shape.join(", ")}]
         </span>

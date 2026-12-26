@@ -1,21 +1,35 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Archivo, Public_Sans, JetBrains_Mono } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const archivo = Archivo({
+  variable: "--font-display",
   subsets: ["latin"],
+  weight: ["600", "700", "800"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const publicSans = Public_Sans({
+  variable: "--font-sans",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
 });
+
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-mono",
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+});
+
+export const viewport: Viewport = {
+  themeColor: "#05070e",
+  colorScheme: "dark",
+};
 
 export const metadata: Metadata = {
-  title: "BitLens Studio - Chrome DevTools for Neural Network Quantization",
+  title: "BitLens | Neural Quantization & Silicon Memory Studio",
   description:
-    "Zero-backend interactive quantization profiler: drag a .bitlens.json profile, toggle per-layer FP32/FP16/INT8/INT4, auto-fit MCU flash and SRAM budgets, and export torchao, ONNX Runtime and TFLite Micro configs.",
+    "Profile PyTorch and ONNX models in one calibration pass. Inspect layer-by-layer SQNR, catch outlier collapse at INT8/INT4, auto-fit MCU Flash and SRAM budgets, and export torchao, ONNX Runtime, and TFLite Micro configs.",
   keywords: [
     "quantization",
     "TinyML",
@@ -28,13 +42,18 @@ export const metadata: Metadata = {
     "PyTorch",
     "ONNX",
     "TFLite Micro",
+    "Raido Dex",
   ],
-  authors: [{ name: "BitLens Contributors" }],
+  authors: [{ name: "Raido Dex", url: "https://raidodex.vercel.app" }],
+  icons: {
+    icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
+  },
   openGraph: {
-    title: "BitLens Studio",
+    title: "BitLens | Neural Quantization & Silicon Memory Studio",
     description:
-      "Interactive per-layer quantization profiling for MCU and edge deployment.",
+      "Interactive per-layer quantization profiling for MCU and edge deployment by Raido Dex.",
     type: "website",
+    url: "https://bit-lens-v1.vercel.app/",
   },
 };
 
@@ -44,11 +63,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang="en" className="dark scroll-smooth" suppressHydrationWarning>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased bg-slate-950 text-slate-200`}
+        className={`${archivo.variable} ${publicSans.variable} ${jetbrainsMono.variable} min-h-screen bg-[#05070e] font-sans text-[#f2f5fc] antialiased`}
       >
         {children}
+        <Script id="vercel-analytics-init" strategy="afterInteractive">
+          {`window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };`}
+        </Script>
+        <Script src="/_vercel/insights/script.js" strategy="afterInteractive" />
       </body>
     </html>
   );

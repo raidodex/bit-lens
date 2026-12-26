@@ -122,12 +122,12 @@ export function LayerFlamegraphCanvas({
     for (let g = 0; g <= 3; g += 1) {
       const ratio = g / 3;
       const y = pad.t + plotH - ratio * plotH;
-      ctx.strokeStyle = "rgba(30,41,59,0.9)";
+      ctx.strokeStyle = "rgba(38,54,89,0.55)";
       ctx.beginPath();
       ctx.moveTo(pad.l, y);
       ctx.lineTo(pad.l + plotW, y);
       ctx.stroke();
-      ctx.fillStyle = "#64748b";
+      ctx.fillStyle = "#8ea0c2";
       if (flameMode === "memory") {
         // Skip the crowded 0 B label on the exact baseline.
         if (g > 0) ctx.fillText(fmtBytes(maxFlash * ratio).replace(".0 ", " "), pad.l - 6, y);
@@ -144,17 +144,17 @@ export function LayerFlamegraphCanvas({
         const x = xOf(i) - barW / 2;
         const y = yFlash(d.flash);
         const isSel = d.layer.index === selectedLayerIndex;
-        ctx.fillStyle = isSel ? "#22d3ee" : "#334e68";
+        ctx.fillStyle = isSel ? "#3fd8f0" : "#25395c";
         ctx.fillRect(x, y, barW, pad.t + plotH - y);
         if (isSel) {
-          ctx.strokeStyle = "#67e8f9";
+          ctx.strokeStyle = "#8ce9f7";
           ctx.strokeRect(x - 0.5, y - 0.5, barW + 1, pad.t + plotH - y + 1);
         }
       });
 
       // working-set SRAM lifetime overlay (step line)
-      ctx.strokeStyle = "#f59e0b";
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = "#ff9e2c";
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       layerData.forEach((d, i) => {
         const x = xOf(i);
@@ -183,10 +183,10 @@ export function LayerFlamegraphCanvas({
         ctx.fillText(`SRAM ceiling ${fmtBytes(target.maxSramBytes)}`, pad.l + 4, ceilingY - 6);
       }
 
-      // legend (top right, clear of the plot)
+      // legend (top right, positioned safely in padding zone above bar peaks)
       ctx.textAlign = "right";
-      ctx.fillStyle = "#64748b";
-      ctx.fillText(`flash axis 0 .. ${fmtBytes(maxFlash)}`, pad.l + plotW, pad.t - 4);
+      ctx.fillStyle = "#8ea0c2";
+      ctx.fillText(`flash axis 0 .. ${fmtBytes(maxFlash)}`, pad.l + plotW - 4, 10);
     } else {
       // SQNR skyline
       layerData.forEach((d, i) => {
@@ -194,12 +194,12 @@ export function LayerFlamegraphCanvas({
         const ratio = Math.max(0.04, Math.min(1, (d.sqnr - 18) / 62));
         const y = pad.t + plotH - ratio * plotH;
         const color =
-          d.sqnr >= 30 ? "#34d399" : d.sqnr >= 18 ? "#fbbf24" : "#fb7185";
+          d.sqnr >= 30 ? "#3ee6a8" : d.sqnr >= 18 ? "#ff9e2c" : "#fb7185";
         const isSel = d.layer.index === selectedLayerIndex;
-        ctx.fillStyle = isSel ? "#22d3ee" : color;
+        ctx.fillStyle = isSel ? "#3fd8f0" : color;
         ctx.fillRect(x, y, barW, pad.t + plotH - y);
         if (isSel) {
-          ctx.strokeStyle = "#67e8f9";
+          ctx.strokeStyle = "#8ce9f7";
           ctx.strokeRect(x - 0.5, y - 0.5, barW + 1, pad.t + plotH - y + 1);
         }
         // warning glyph for outlier-flagged layers
@@ -215,13 +215,13 @@ export function LayerFlamegraphCanvas({
           ctx.fill();
         }
       });
-      ctx.fillStyle = "#64748b";
+      ctx.fillStyle = "#8ea0c2";
       ctx.textAlign = "left";
-      ctx.fillText("bands: >= 30 dB emerald / 18-30 dB amber / < 18 dB rose", pad.l, h - 8);
+      ctx.fillText("bands: >= 30 dB mint / 18-30 dB amber / < 18 dB rose", pad.l, h - 8);
     }
 
     // x axis layer ticks
-    ctx.fillStyle = "#64748b";
+    ctx.fillStyle = "#8ea0c2";
     ctx.textAlign = "center";
     ctx.fillText("layer 0", xOf(0) + 14, h - 8);
     ctx.fillText(`${n - 1}`, pad.l + plotW - 8, h - 8);
@@ -247,22 +247,22 @@ export function LayerFlamegraphCanvas({
   };
 
   return (
-    <section className="rounded-lg border border-slate-800 bg-slate-900/60">
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
-        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+    <section className="bl-panel rounded-xl overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#19233c] px-4 py-2.5">
+        <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#b5c4df]">
           Layer Flamegraph
-          <span className="ml-2 font-mono text-[10px] normal-case text-slate-600">
+          <span className="ml-2 hidden font-mono text-[10px] normal-case text-[#788aa8] sm:inline">
             click a bar to inspect
           </span>
         </h2>
-        <div className="flex overflow-hidden rounded-md border border-slate-700">
+        <div className="flex shrink-0 overflow-hidden rounded-lg border border-[#223052] bg-[#060913]">
           <button
             type="button"
             onClick={() => setFlameMode("memory")}
-            className={`flex items-center gap-1 px-2 py-1 text-[10px] font-medium ${
+            className={`flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 font-mono text-[10px] font-medium transition-colors ${
               flameMode === "memory"
-                ? "bg-slate-700 text-slate-100"
-                : "bg-slate-900 text-slate-400 hover:text-slate-200"
+                ? "bg-[#15203a] text-[#3fd8f0]"
+                : "text-[#8ea0c2] hover:text-[#f2f5fc]"
             }`}
           >
             <MemoryStick className="size-3" aria-hidden />
@@ -271,10 +271,10 @@ export function LayerFlamegraphCanvas({
           <button
             type="button"
             onClick={() => setFlameMode("sqnr")}
-            className={`flex items-center gap-1 px-2 py-1 text-[10px] font-medium ${
+            className={`flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 font-mono text-[10px] font-medium transition-colors ${
               flameMode === "sqnr"
-                ? "bg-slate-700 text-slate-100"
-                : "bg-slate-900 text-slate-400 hover:text-slate-200"
+                ? "bg-[#15203a] text-[#3ee6a8]"
+                : "text-[#8ea0c2] hover:text-[#f2f5fc]"
             }`}
           >
             <Activity className="size-3" aria-hidden />
@@ -282,7 +282,7 @@ export function LayerFlamegraphCanvas({
           </button>
         </div>
       </div>
-      <div ref={containerRef} className="relative">
+      <div ref={containerRef} className="relative bg-[#060913]">
         <canvas
           ref={canvasRef}
           role="img"
@@ -301,19 +301,19 @@ export function LayerFlamegraphCanvas({
         />
         {hover && (
           <div
-            className="pointer-events-none absolute z-20 w-60 rounded-md border border-slate-700 bg-slate-950/95 p-2 font-mono text-[10px] leading-relaxed text-slate-300 shadow-xl"
+            className="pointer-events-none absolute z-20 w-64 rounded-lg border border-[#243252] bg-[#070b16]/95 p-2.5 font-mono text-[10px] leading-relaxed text-[#dbe4f7] shadow-2xl backdrop-blur-sm"
             style={{
-              left: Math.min(hover.x + 12, size.width - 250),
+              left: Math.min(hover.x + 12, size.width - 260),
               top: Math.max(4, hover.y - 84),
             }}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate font-semibold text-cyan-300" title={hover.layer.name}>
+              <span className="truncate font-semibold text-[#3fd8f0]" title={hover.layer.name}>
                 [{hover.layer.index}] {hover.layer.name}
               </span>
               <span className={PRECISION_CLASSES[hover.mode].text}>{hover.mode}</span>
             </div>
-            <div className="text-slate-500">{hover.layer.moduleType}</div>
+            <div className="text-[#8ea0c2]">{hover.layer.moduleType}</div>
             <div className="grid grid-cols-2 gap-x-2">
               <span>flash: {fmtBytes(layerFlashBytes(hover.layer, hover.mode))}</span>
               <span>sram: {fmtBytes(layerSramBytes(hover.layer, hover.mode))}</span>

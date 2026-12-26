@@ -74,23 +74,23 @@ export function OutlierRadarPanel({
   }, [profile]);
 
   return (
-    <aside className="flex min-w-0 flex-col rounded-lg border border-slate-800 bg-slate-900/60">
-      <div className="flex items-center gap-1.5 border-b border-slate-800 px-3 py-2">
-        <Radar className="size-3.5 text-rose-400" aria-hidden />
-        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+    <aside className="bl-panel flex min-w-0 flex-col rounded-xl overflow-hidden">
+      <div className="flex items-center gap-1.5 border-b border-[#19233c] px-3.5 py-2.5">
+        <Radar className="size-3.5 text-[#fb7185]" aria-hidden />
+        <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#b5c4df]">
           Outlier Radar
         </h2>
-        <span className="ml-auto font-mono text-[10px] text-slate-600">
+        <span className="ml-auto font-mono text-[10px] text-[#8ea0c2]">
           top {fragile.length} fragile
         </span>
       </div>
-      <p className="border-b border-slate-800 px-3 py-1.5 font-mono text-[9.5px] text-slate-600">
+      <p className="border-b border-[#19233c] bg-[#070a14] px-3.5 py-1.5 font-mono text-[9.5px] text-[#8ea0c2]">
         thresholds: Omega &gt; 20x rose / kurtosis &gt; 15 amber / flagged layers carry a
         warning glyph
       </p>
-      <div className="flex max-h-[520px] flex-col gap-2 overflow-y-auto p-2">
+      <div className="flex max-h-[520px] flex-col gap-2 overflow-y-auto p-2.5">
         {fragile.length === 0 && (
-          <p className="p-2 text-[11px] text-slate-500">
+          <p className="p-2 text-[11px] text-[#8ea0c2]">
             No fragile layers detected in this profile.
           </p>
         )}
@@ -103,10 +103,10 @@ export function OutlierRadarPanel({
           return (
             <div
               key={layer.index}
-              className={`rounded-md border p-2 transition-colors ${
+              className={`rounded-lg border p-2.5 transition-colors ${
                 selected
-                  ? "border-cyan-700 bg-cyan-950/40"
-                  : "border-slate-800 bg-slate-950/60 hover:border-slate-600"
+                  ? "border-[#3fd8f0]/65 bg-[#0e1b33]"
+                  : "border-[#19233c] bg-[#060913] hover:border-[#2c3c64]"
               }`}
             >
               <button
@@ -116,41 +116,41 @@ export function OutlierRadarPanel({
               >
                 <div className="flex items-center gap-1.5">
                   {layer.isOutlierSensitive && (
-                    <TriangleAlert className="size-3 shrink-0 text-rose-400" aria-hidden />
+                    <TriangleAlert className="size-3 shrink-0 text-[#fb7185]" aria-hidden />
                   )}
                   <span
-                    className="truncate font-mono text-[11px] font-semibold text-slate-200"
+                    className="truncate font-mono text-[11px] font-semibold text-[#f2f5fc]"
                     title={layer.name}
                   >
                     {layer.name}
                   </span>
-                  <span className="ml-auto shrink-0 font-mono text-[9px] text-slate-600">
+                  <span className="ml-auto shrink-0 font-mono text-[9.5px] text-[#8ea0c2]">
                     {layer.moduleType}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1 pt-1.5 font-mono text-[9.5px] tabular-nums">
-                  <span className={`rounded px-1 py-0.5 ${omega > 20 ? "bg-rose-950 text-rose-300" : "bg-slate-800 text-slate-400"}`}>
+                  <span className={`rounded px-1.5 py-0.5 ${omega > 20 ? "bg-[#2c121b] text-[#fda4af]" : "bg-[#11172a] text-[#a7b6d2]"}`}>
                     Omega {omega.toFixed(1)}x
                   </span>
-                  <span className={`rounded px-1 py-0.5 ${kurt > 15 ? "bg-amber-950 text-amber-300" : "bg-slate-800 text-slate-400"}`}>
+                  <span className={`rounded px-1.5 py-0.5 ${kurt > 15 ? "bg-[#2b1e0a] text-[#ffbe6b]" : "bg-[#11172a] text-[#a7b6d2]"}`}>
                     kurt {kurt.toFixed(1)}
                   </span>
-                  <span className="rounded bg-slate-800 px-1 py-0.5 text-slate-300">
+                  <span className="rounded bg-[#11172a] px-1.5 py-0.5 text-[#dbe4f7]">
                     i8 {int8.toFixed(1)} dB
                   </span>
-                  <span className="rounded bg-slate-800 px-1 py-0.5 text-slate-400">
+                  <span className="rounded bg-[#11172a] px-1.5 py-0.5 text-[#9fb0ce]">
                     i4 {int4.toFixed(1)} dB
                   </span>
                 </div>
               </button>
-              <p className="mt-1.5 border-t border-slate-800/70 pt-1.5 text-[10px] leading-relaxed text-slate-500">
+              <p className="mt-2 border-t border-[#18223a] pt-1.5 text-[10.5px] leading-relaxed text-[#9fb0ce]">
                 {diagnostic(layer)}
               </p>
               <div className="flex gap-1.5 pt-2">
                 <button
                   type="button"
                   onClick={() => onPinPrecision(layer.index, "FP16")}
-                  className="flex items-center gap-1 rounded border border-cyan-800 bg-cyan-950/60 px-1.5 py-0.5 font-mono text-[9.5px] text-cyan-300 transition-colors hover:border-cyan-600"
+                  className="flex items-center gap-1 rounded-md border border-[#3fd8f0]/40 bg-[#081b2a] px-2 py-0.5 font-mono text-[9.5px] font-medium text-[#3fd8f0] transition-colors hover:border-[#3fd8f0]"
                 >
                   <Pin className="size-2.5" aria-hidden />
                   Pin FP16
@@ -158,7 +158,7 @@ export function OutlierRadarPanel({
                 <button
                   type="button"
                   onClick={() => onPinPrecision(layer.index, "INT8")}
-                  className="flex items-center gap-1 rounded border border-emerald-800 bg-emerald-950/60 px-1.5 py-0.5 font-mono text-[9.5px] text-emerald-300 transition-colors hover:border-emerald-600"
+                  className="flex items-center gap-1 rounded-md border border-[#3ee6a8]/40 bg-[#081f1a] px-2 py-0.5 font-mono text-[9.5px] font-medium text-[#3ee6a8] transition-colors hover:border-[#3ee6a8]"
                 >
                   <Pin className="size-2.5" aria-hidden />
                   Pin INT8

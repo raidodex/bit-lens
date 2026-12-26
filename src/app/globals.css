@@ -6,21 +6,9 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -37,121 +25,160 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
 }
 
 :root {
+  color-scheme: dark;
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-}
-
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #05070e;
+  --foreground: #f2f5fc;
+  --card: #0c101e;
+  --card-foreground: #f2f5fc;
+  --popover: #0d1222;
+  --popover-foreground: #f2f5fc;
+  --primary: #3fd8f0;
+  --primary-foreground: #04101a;
+  --secondary: #12182b;
+  --secondary-foreground: #dbe4f7;
+  --muted: #111629;
+  --muted-foreground: #8ea0c2;
+  --accent: #161f38;
+  --accent-foreground: #f2f5fc;
+  --destructive: #fb7185;
+  --border: #1b2540;
+  --input: #1e2a48;
+  --ring: #3fd8f0;
+  --cyan: #3fd8f0;
+  --mint: #3ee6a8;
+  --amber: #ff9e2c;
+  --rose: #fb7185;
+  --violet: #8b6eff;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
+
+  html {
+    background-color: #05070e;
+    color: #f2f5fc;
+    scroll-padding-top: 76px;
+    overflow-x: clip;
+  }
+
   body {
-    @apply bg-background text-foreground;
+    background-color: #05070e;
+    color: #f2f5fc;
+    font-family: var(--font-sans), system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    caret-color: #3fd8f0;
+    overflow-x: clip;
   }
-}
 
-/* BitLens Studio: DevTools-dark chrome details */
-:root {
-  color-scheme: dark;
-}
-
-html,
-body {
-  background-color: #020617;
+  :focus-visible {
+    outline: 2px solid #3fd8f0;
+    outline-offset: 2px;
+  }
 }
 
 ::selection {
-  background-color: rgba(34, 211, 238, 0.25);
+  background-color: rgba(63, 216, 240, 0.28);
+  color: #f8fbff;
 }
 
+/* Precision PCB optical dot-grid backdrop */
+.bitlens-grid-bg {
+  background-image:
+    radial-gradient(ellipse 75% 45% at 62% -4%, rgba(63, 216, 240, 0.14), transparent 65%),
+    radial-gradient(ellipse 55% 40% at 15% 8%, rgba(139, 110, 255, 0.10), transparent 60%),
+    radial-gradient(circle, rgba(167, 182, 210, 0.12) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 28px 28px;
+}
+
+/* Obsidian architectural instrument panel */
+.bl-panel {
+  background: linear-gradient(180deg, rgba(13, 18, 34, 0.88), rgba(8, 11, 22, 0.94));
+  border: 1px solid #1b2540;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 14px 36px -18px rgba(0, 0, 0, 0.72);
+}
+
+.bl-well {
+  background: #060913;
+  border: 1px solid #172038;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* Native top-layer <dialog> reveal matching Modern Web Guidance */
+dialog.bl-dialog {
+  opacity: 0;
+  transform: translateY(10px) scale(0.985);
+  transition:
+    opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    display 0.22s allow-discrete,
+    overlay 0.22s allow-discrete;
+}
+
+dialog.bl-dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  dialog.bl-dialog[open] {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+}
+
+dialog.bl-dialog::backdrop {
+  background: rgba(3, 5, 11, 0.78);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  transition:
+    opacity 0.22s ease-out,
+    display 0.22s allow-discrete,
+    overlay 0.22s allow-discrete;
+}
+
+dialog.bl-dialog[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.bl-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.bl-dialog,
+  dialog.bl-dialog::backdrop {
+    transition-duration: 0.01s;
+  }
+}
+
+/* Styled native scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #334155 transparent;
+  scrollbar-color: #243356 transparent;
 }
 
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 *::-webkit-scrollbar-thumb {
-  background-color: #334155;
+  background-color: #243356;
   border-radius: 4px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background-color: #475569;
+  background-color: #364b7d;
 }
 
 *::-webkit-scrollbar-track {

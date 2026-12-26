@@ -14,7 +14,7 @@
  * comments, strings, numbers, keywords and preprocessor directives.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   generateAllConfigs,
   type ConfigRuntime,
@@ -115,6 +115,14 @@ export function ConfigExporterModal({
 }: ConfigExporterModalProps) {
   const [tab, setTab] = useState<ConfigRuntime>("torchao");
   const [copied, setCopied] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dlg = dialogRef.current;
+    if (!dlg) return;
+    if (open && !dlg.open) dlg.showModal();
+    else if (!open && dlg.open) dlg.close();
+  }, [open]);
 
   const configs: GeneratedConfig[] = useMemo(
     () => (open ? generateAllConfigs(profile, precisionMap, target) : []),
@@ -131,9 +139,8 @@ export function ConfigExporterModal({
     [active],
   );
 
-  if (!open || !active || !budget) return null;
-
   const copy = async () => {
+    if (!active) return;
     try {
       await navigator.clipboard.writeText(active.code);
       setCopied(true);
@@ -144,6 +151,7 @@ export function ConfigExporterModal({
   };
 
   const download = () => {
+    if (!active) return;
     const blob = new Blob([active.code], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -154,91 +162,92 @@ export function ConfigExporterModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) onClose();
+      }}
+      className="bl-dialog m-auto max-h-[88vh] w-[min(92vw,56rem)] overflow-hidden rounded-2xl border border-[#243252] bg-[#0b101e] p-0 text-[#f2f5fc] shadow-2xl"
       aria-label="Export quantization config"
-      onClick={onClose}
     >
-      <div
-        className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-2 border-b border-slate-800 px-4 py-3">
-          <FileCode2 className="size-4 text-emerald-400" aria-hidden />
-          <div className="min-w-0 flex-1">
-            <h2 className="text-[13px] font-semibold text-slate-100">
-              Export Quantization Config
-            </h2>
-            <p className="truncate font-mono text-[10px] text-slate-500">
-              {profile.modelName} / {target.id} / flash {fmtBytes(budget.totalFlashBytes)} / peak
-              sram {fmtBytes(budget.peakSramBytes)} / {fmtDb(budget.networkSqnrDb)}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded p-1 text-slate-500 transition-colors hover:bg-slate-800 hover:text-slate-200"
-            aria-label="Close exporter"
-          >
-            <X className="size-4" aria-hidden />
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1 border-b border-slate-800 px-4 pt-2">
-          {TABS.map((t) => (
+      {active && budget && (
+        <div className="flex max-h-[88vh] flex-col">
+          <div className="flex items-center gap-2.5 border-b border-[#19233c] px-5 py-3.5">
+            <FileCode2 className="size-4 text-[#3ee6a8]" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-sm font-bold text-[#f2f5fc]">
+                Export Quantization Config
+              </h2>
+              <p className="truncate font-mono text-[10px] text-[#8ea0c2]">
+                {profile.modelName} / {target.id} / flash {fmtBytes(budget.totalFlashBytes)} / peak
+                sram {fmtBytes(budget.peakSramBytes)} / {fmtDb(budget.networkSqnrDb)}
+              </p>
+            </div>
             <button
-              key={t.runtime}
               type="button"
-              onClick={() => setTab(t.runtime)}
-              className={`rounded-t-md border-b-2 px-3 py-1.5 text-[11px] font-medium transition-colors ${
-                tab === t.runtime
-                  ? "border-cyan-400 text-cyan-300"
-                  : "border-transparent text-slate-500 hover:text-slate-300"
+              onClick={onClose}
+              className="rounded-md p-1.5 text-[#8ea0c2] transition-colors hover:bg-[#141d35] hover:text-[#f2f5fc]"
+              aria-label="Close exporter"
+            >
+              <X className="size-4" aria-hidden />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 border-b border-[#19233c] px-5 py-2">
+            {TABS.map((t) => (
+              <button
+                key={t.runtime}
+                type="button"
+                onClick={() => setTab(t.runtime)}
+                className={`rounded-md border px-3 py-1 font-mono text-[11px] font-medium transition-colors ${
+                  tab === t.runtime
+                    ? "border-[#3fd8f0]/45 bg-[#3fd8f0]/10 text-[#3fd8f0]"
+                    : "border-transparent text-[#8ea0c2] hover:bg-[#141d35] hover:text-[#f2f5fc]"
+                }`}
+              >
+                {t.label}
+                <span className="ml-1.5 text-[9.5px] text-[#7c8fb3]">{t.hint}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-auto bg-[#05070e]">
+            <pre className="p-5 font-mono text-[11.5px] leading-relaxed text-[#dbe4f7]">
+              <code
+                // Highlighted output is fully escaped before span injection.
+                dangerouslySetInnerHTML={{ __html: highlighted }}
+              />
+            </pre>
+          </div>
+
+          <div className="flex items-center gap-2 border-t border-[#19233c] bg-[#0b101e] px-5 py-3">
+            <span className="mr-auto font-mono text-[10px] text-[#8ea0c2]">
+              {active.filename}
+            </span>
+            <button
+              type="button"
+              onClick={copy}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-mono text-[11px] font-bold transition-colors ${
+                copied
+                  ? "bg-[#3ee6a8] text-[#041410]"
+                  : "bg-[#3fd8f0] text-[#04101a] hover:bg-[#6ae3f6]"
               }`}
             >
-              {t.label}
-              <span className="ml-1.5 font-mono text-[9px] text-slate-600">{t.hint}</span>
+              {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+              {copied ? "Copied" : "Copy"}
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={download}
+              className="flex items-center gap-1.5 rounded-lg border border-[#243252] bg-[#070b15] px-3.5 py-1.5 font-mono text-[11px] font-medium text-[#dbe4f7] transition-colors hover:border-[#3fd8f0]/60"
+            >
+              <Download className="size-3.5" aria-hidden />
+              Download
+            </button>
+          </div>
         </div>
-
-        <div className="min-h-0 flex-1 overflow-auto bg-slate-950">
-          <pre className="p-4 font-mono text-[11px] leading-relaxed text-slate-300">
-            <code
-              // Highlighted output is fully escaped before span injection.
-              dangerouslySetInnerHTML={{ __html: highlighted }}
-            />
-          </pre>
-        </div>
-
-        <div className="flex items-center gap-2 border-t border-slate-800 px-4 py-2.5">
-          <span className="mr-auto font-mono text-[10px] text-slate-500">
-            {active.filename}
-          </span>
-          <button
-            type="button"
-            onClick={copy}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-semibold transition-colors ${
-              copied
-                ? "bg-emerald-600 text-slate-950"
-                : "bg-cyan-600 text-slate-950 hover:bg-cyan-500"
-            }`}
-          >
-            {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-            {copied ? "Copied" : "Copy"}
-          </button>
-          <button
-            type="button"
-            onClick={download}
-            className="flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-slate-500"
-          >
-            <Download className="size-3.5" aria-hidden />
-            Download
-          </button>
-        </div>
-      </div>
-    </div>
+      )}
+    </dialog>
   );
 }
