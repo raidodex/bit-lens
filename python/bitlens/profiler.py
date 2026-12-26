@@ -723,12 +723,26 @@ def load_onnx_as_module(path: str) -> Any:
                      "axes": [int(v) for v in axes.tolist()]}
                 )
             elif kind == "Constant":
+                arr_val = None
                 for attr in node.attribute:
-                    if attr.name in ("value", "value_float", "value_int"):
-                        value = onnx.numpy_helper.to_array(attr.t) if attr.type == 4 else np.array(attr.f if attr.type == 1 else attr.i, dtype=np.float32)
-                        const_values[out] = torch.from_numpy(np.ascontiguousarray(value, dtype=np.float32))
-                if out not in const_values:
-                    const_values[out] = torch.zeros(1)
+                    if attr.name == "value" and attr.type == 4:
+                        arr_val = onnx.numpy_helper.to_array(attr.t)
+                    elif attr.name == "value_float":
+                        arr_val = np.array(attr.f, dtype=np.float32)
+                    elif attr.name == "value_int":
+                        arr_val = np.array(attr.i, dtype=np.int64)
+                    elif attr.name == "value_floats":
+                        arr_val = np.array(list(attr.floats), dtype=np.float32)
+                    elif attr.name == "value_ints":
+                        arr_val = np.array(list(attr.ints), dtype=np.int64)
+                if arr_val is None:
+                    arr_val = np.zeros(1, dtype=np.float32)
+                if arr_val.dtype.kind in "iu":
+                    arr_i64 = np.array(arr_val, dtype=np.int64, copy=True)
+                    initializers[out] = arr_i64
+                    const_values[out] = torch.from_numpy(arr_i64)
+                else:
+                    const_values[out] = torch.from_numpy(np.ascontiguousarray(arr_val, dtype=np.float32))
                 tensor_init[out] = const_values[out]
                 module.program.append({"kind": "Constant", "inputs": [], "output": out, "value": const_values[out]})
             else:
