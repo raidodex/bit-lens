@@ -190,6 +190,42 @@ def test_p0_html_bundler_neutralizes_dom_xss_and_attr_injection() -> None:
     assert "onmouseover" not in doc_html
 
 
+def test_order12_6_html_target_resolution_and_canonical_headings() -> None:
+    # 1. Explicit valid target overrides defaultHardwareTarget and attaches budget tooltip.
+    prof = _dummy_profile()
+    prof.default_hardware_target = "esp32s3-8mb"
+    html_valid = bundle_standalone_html(prof, target_id="stm32f4-512k")
+    parser = _HtmlSecurityParser()
+    parser.feed(html_valid)
+    target_tags = [dict(attrs) for tag, attrs in parser.tags if dict(attrs).get("id") == "m-target"]
+    assert len(target_tags) == 1
+    assert "STM32F4" in (target_tags[0].get("title") or "")
+    assert '>stm32f4-512k</b>' in html_valid
+
+    # 2. Stale column headings removed; W8A8, W4A8, W4A4 headings present.
+    assert "SQNR W8A8" in html_valid
+    assert "SQNR W4A8" in html_valid
+    assert "SQNR W4A4" in html_valid
+    assert "flash W8A8" in html_valid
+    for stale in ("SQNR i8", "SQNR i4", "flash i8"):
+        assert stale not in html_valid
+
+    # 3. Missing target_id falls back safely through get_target(profile.default_hardware_target).
+    html_from_prof = bundle_standalone_html(prof, target_id=None)
+    assert '>esp32s3-8mb</b>' in html_from_prof
+
+    # 4. Invalid / missing / malicious target identifiers fall back to stm32h7-1mb.
+    for bad in ("unknown-board", "", 'evil" onclick="alert(1)'):
+        prof_bad = _dummy_profile()
+        prof_bad.default_hardware_target = bad
+        html_bad_explicit = bundle_standalone_html(prof_bad, target_id=bad)
+        html_bad_default = bundle_standalone_html(prof_bad, target_id=None)
+        assert '>stm32h7-1mb</b>' in html_bad_explicit
+        assert '>stm32h7-1mb</b>' in html_bad_default
+        assert 'onclick=' not in html_bad_explicit.split("<script")[0]
+        assert "STM32H7" in html_bad_explicit
+
+
 def test_p0_onnx_rejects_external_data_path_traversal(tmp_path: Path) -> None:
     onnx = pytest.importorskip("onnx")
     import onnx.helper as oh
