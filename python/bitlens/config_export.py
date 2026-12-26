@@ -27,10 +27,8 @@ from .schema import PRECISION_MODES, BitLensProfile
 
 SUPPORTED_RUNTIMES = ("torchao", "onnxruntime", "tflitemicro")
 
-# Every module type the BitLens profiler tracks. Rendered into the exported
-# torchao script so any profiled layer name resolves inside ``targets``
-# (Conv and LayerNorm layers included) instead of raising ``KeyError``.
-_TORCHAO_MODULE_TYPES = (
+# Core module types always tracked by ``bitlens.profile()``.
+_TORCHAO_CORE_TYPES = (
     "Conv1d",
     "Conv2d",
     "Conv3d",
@@ -40,14 +38,20 @@ _TORCHAO_MODULE_TYPES = (
     "Linear",
     "LayerNorm",
     "GroupNorm",
+)
+# BatchNorm layers are only profiled when ``include_batchnorm=True``.
+_TORCHAO_BATCHNORM_TYPES = (
     "BatchNorm1d",
     "BatchNorm2d",
     "BatchNorm3d",
 )
+_TORCHAO_MODULE_TYPES = _TORCHAO_CORE_TYPES + _TORCHAO_BATCHNORM_TYPES
 
-# The same tuple as Python source, indented for the generated script body.
-_TORCHAO_MODULE_TYPES_SRC = ",\n".join(
-    f"            {name!r}" for name in _TORCHAO_MODULE_TYPES
+_TORCHAO_CORE_TYPES_SRC = ",\n".join(
+    f"            {name!r}" for name in _TORCHAO_CORE_TYPES
+)
+_TORCHAO_BATCHNORM_TYPES_SRC = ",\n".join(
+    f"            {name!r}" for name in _TORCHAO_BATCHNORM_TYPES
 )
 
 
@@ -167,6 +171,9 @@ def generate_torchao_config(
     """PyTorch torchao mixed-precision script for the given plan."""
     default_norm = normalize_precision(default_precision)
     buckets = _plan_buckets(profile, plan, default_norm)
+    include_batchnorm = any(
+        layer.module_type in _TORCHAO_BATCHNORM_TYPES for layer in profile.layers
+    )
     script_name = _safe_filename_stem(profile.model_name)
     safe_name = _safe_comment(profile.model_name)
 
@@ -178,6 +185,12 @@ names are torch named_modules keys. W4A8 / W4A4 map to symmetric per-output-chan
 weight-only INT4 on ``nn.Linear``; W8A8 uses dynamic activation + weight INT8 on
 ``nn.Linear``; FP16 layers are cast via ``.half()`` with dtype boundary hooks so
 mixed FP32/FP16 execution does not crash on Half/Float tensor mismatches.
+
+BatchNorm policy: ``bitlens.profile()`` defaults to ``include_batchnorm=False``.
+When ``INCLUDE_BATCHNORM`` is False, BatchNorm1d/2d/3d modules are intentionally
+excluded from ``targets`` so they remain FP32 without failing coverage checks.
+When ``INCLUDE_BATCHNORM`` is True, BatchNorm modules are included in ``targets``
+and must be covered by the plan.
 """
 import torch
 from torch import nn
@@ -190,6 +203,7 @@ from torchao.quantization import (
 )
 
 MODEL_NAME = {profile.model_name!r}
+INCLUDE_BATCHNORM = {include_batchnorm!r}
 W8A8_LAYERS = {_py_list(buckets["W8A8"])}
 W4A8_LAYERS = {_py_list(buckets["W4A8"])}
 W4A4_LAYERS = {_py_list(buckets["W4A4"])}
@@ -223,14 +237,19 @@ def _attach_fp16_boundary_hooks(module: nn.Module) -> None:
 def apply_bitlens_plan(model: nn.Module) -> nn.Module:
     """Apply the BitLens mixed-precision plan to a loaded model in place."""
     model = model.cpu().eval()
-    # Every module type the BitLens profiler tracks, so any profiled layer
-    # name resolves here (LayerNorm / Conv included, never a KeyError).
+    target_types = (
+{_TORCHAO_CORE_TYPES_SRC},
+    )
+    if INCLUDE_BATCHNORM:
+        target_types = target_types + (
+{_TORCHAO_BATCHNORM_TYPES_SRC},
+        )
+    # Every profiled module type resolves inside ``targets`` so unmapped
+    # core layers (or unmapped BatchNorms when INCLUDE_BATCHNORM is True) fail loudly.
     targets = {{
         name: module
         for name, module in model.named_modules()
-        if type(module).__name__ in (
-{_TORCHAO_MODULE_TYPES_SRC},
-        )
+        if type(module).__name__ in target_types
     }}
 
     # Symmetric per-output-channel weight-only INT4, the same scheme the

@@ -88,6 +88,12 @@ export function generateTorchaoConfig(
   target: HardwareTargetSpec,
 ): GeneratedConfig {
   const buckets = bucketLayers(profile, precisionMap, "W8A8");
+  const includeBatchNorm = profile.layers.some(
+    (l) =>
+      l.moduleType === "BatchNorm1d" ||
+      l.moduleType === "BatchNorm2d" ||
+      l.moduleType === "BatchNorm3d",
+  );
   const modelFile = profile.modelName.toLowerCase().replace(/[^a-z0-9]+/g, "_") || "model";
   const header = planHeader(profile, precisionMap, target)
     .map((l) => `# ${l}`)
@@ -100,6 +106,12 @@ Generated against the torchao config API (quantize_ + IntxWeightOnlyConfig).
 W4A8 / W4A4 map to symmetric per-output-channel weight-only INT4 on
 nn.Linear modules; W8A8 uses dynamic activation + weight INT8 on nn.Linear;
 FP16 layers convert with .half() and boundary dtype adapter hooks.
+
+BatchNorm policy: bitlens.profile() defaults to include_batchnorm=False.
+When INCLUDE_BATCHNORM is False, BatchNorm1d/2d/3d modules are intentionally
+excluded from targets so they remain FP32 without failing coverage checks.
+When INCLUDE_BATCHNORM is True, BatchNorm modules are included in targets
+and must be covered by the plan.
 """
 import torch
 from torch import nn
@@ -112,6 +124,7 @@ from torchao.quantization import (
 )
 
 MODEL_NAME = ${JSON.stringify(profile.modelName)}
+INCLUDE_BATCHNORM = ${includeBatchNorm ? "True" : "False"}
 W8A8_LAYERS = ${pyList(buckets.W8A8)}
 W4A8_LAYERS = ${pyList(buckets.W4A8)}
 W4A4_LAYERS = ${pyList(buckets.W4A4)}
@@ -145,23 +158,27 @@ def _attach_fp16_boundary_hooks(module: nn.Module) -> None:
 def apply_bitlens_plan(model: nn.Module) -> nn.Module:
     """Apply the BitLens mixed-precision plan to a loaded model in place."""
     model = model.cpu().eval()
-    targets = {
-        name: module
-        for name, module in model.named_modules()
-        if type(module).__name__ in (
-            "Conv1d",
-            "Conv2d",
-            "Conv3d",
-            "ConvTranspose1d",
-            "ConvTranspose2d",
-            "ConvTranspose3d",
-            "Linear",
-            "LayerNorm",
-            "GroupNorm",
+    target_types = (
+        "Conv1d",
+        "Conv2d",
+        "Conv3d",
+        "ConvTranspose1d",
+        "ConvTranspose2d",
+        "ConvTranspose3d",
+        "Linear",
+        "LayerNorm",
+        "GroupNorm",
+    )
+    if INCLUDE_BATCHNORM:
+        target_types = target_types + (
             "BatchNorm1d",
             "BatchNorm2d",
             "BatchNorm3d",
         )
+    targets = {
+        name: module
+        for name, module in model.named_modules()
+        if type(module).__name__ in target_types
     }
 
     int4_config = IntxWeightOnlyConfig(

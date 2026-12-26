@@ -399,11 +399,12 @@ class TestTorchaoPlanEndToEnd:
     ) -> None:
         torchao = pytest.importorskip("torchao", reason="torchao not installed")
         plan = recommended_plan(toy_profile)
-        assert plan["head"] in ("INT4", "INT8"), (
+        assert plan["head"] in ("W8A8", "W4A8", "W4A4"), (
             "the classifier must land in a quantize_-eligible bucket for "
             "this end-to-end run to exercise the torchao path"
         )
         text = export_config(toy_profile, runtime="torchao", plan=plan)
+        assert "INCLUDE_BATCHNORM = False" in text
         self._assert_module_dispatch(text)
 
         calls = []
@@ -424,13 +425,14 @@ class TestTorchaoPlanEndToEnd:
         assert apply_plan(model) is model
 
         # Every module handed to torchao is the one nn.Linear (head); the
-        # two Conv2d layers and the LayerNorm never reach quantize_.
+        # Conv2d, unprofiled BatchNorm2d, and LayerNorm layers stay FP32.
         assert [t for t, _ in calls] == ["Linear"]
         assert all(
             cfg in ("Int8DynamicActivationInt8WeightConfig", "IntxWeightOnlyConfig")
             for _, cfg in calls
         )
         assert model.stem[0].weight.dtype == torch.float32
+        assert model.stem[1].weight.dtype == torch.float32
         assert model.norm.weight.dtype == torch.float32
 
         with torch.no_grad():
@@ -438,14 +440,16 @@ class TestTorchaoPlanEndToEnd:
         assert after.shape == before.shape
         assert bool(torch.isfinite(after).all())
         # W4 on the classifier costs real accuracy but keeps the model sane.
-        tolerance = 0.25 if plan["head"] == "INT4" else 0.05
+        tolerance = 0.25 if plan["head"] in ("W4A8", "W4A4") else 0.05
         rel_err = ((after - before).norm() / before.norm()).item()
         assert rel_err < tolerance, f"relative logit error {rel_err:.4f}"
 
     def test_default_int8_plan_never_raises_keyerror(self, toy_profile) -> None:
-        # No plan: every layer (the LayerNorm included) lands in INT8_LAYERS.
+        # No plan: every profiled layer (the LayerNorm included) lands in W8A8_LAYERS;
+        # unprofiled BatchNorm layers are intentionally excluded.
         pytest.importorskip("torchao", reason="torchao not installed")
         text = export_config(toy_profile, runtime="torchao")
+        assert "INCLUDE_BATCHNORM = False" in text
         self._assert_module_dispatch(text)
         apply_plan = self._compile_plan(text)
 
@@ -455,9 +459,8 @@ class TestTorchaoPlanEndToEnd:
         with torch.no_grad():
             before = model(x).clone()
         assert apply_plan(model) is model
-        # The LayerNorm in INT8_LAYERS keeps FP32 weights instead of
-        # KeyError-ing; the classifier was quantized with dynamic W8A8.
         assert model.norm.weight.dtype == torch.float32
+        assert model.stem[1].weight.dtype == torch.float32
         assert model.stem[3].weight.dtype == torch.float32
         with torch.no_grad():
             after = model(x)
@@ -473,9 +476,75 @@ class TestTorchaoPlanEndToEnd:
         model = ToyConvNet()
         apply_plan(model)
         assert model.stem[0].weight.dtype == torch.float16
+        assert model.stem[1].weight.dtype == torch.float32
         assert model.stem[3].weight.dtype == torch.float16
         assert model.norm.weight.dtype == torch.float16
         assert model.head.weight.dtype == torch.float32
+        with torch.no_grad():
+            out = model(torch.randn(2, 3, 64, 64))
+        assert out.dtype == torch.float32 and bool(torch.isfinite(out).all())
+
+    def test_explicit_batchnorm_inclusion_and_strict_missing_detection(self) -> None:
+        pytest.importorskip("torchao", reason="torchao not installed")
+        torch.manual_seed(9)
+        model = ToyConvNet().eval()
+        sample = torch.randn(4, 3, 64, 64)
+        prof_with_bn = bitlens_profile(model, sample, include_batchnorm=True)
+        text = export_config(prof_with_bn, runtime="torchao")
+        assert "INCLUDE_BATCHNORM = True" in text
+        apply_plan = self._compile_plan(text)
+
+        fresh = ToyConvNet().eval()
+        assert apply_plan(fresh) is fresh
+        assert fresh.stem[1].weight.dtype == torch.float32
+        with torch.no_grad():
+            out = fresh(sample)
+        assert bool(torch.isfinite(out).all())
+
+        # Genuine missing entry when BatchNorm is explicitly profiled must fail loudly.
+        broken_script = text.replace("'stem.1',", "").replace("'stem.1'", "")
+        broken_apply = self._compile_plan(broken_script)
+        with pytest.raises(RuntimeError, match="Plan did not cover layers: .*stem\\.1"):
+            broken_apply(ToyConvNet().eval())
+
+    def test_no_batchnorm_and_unsupported_modules_and_missing_core_detection(self) -> None:
+        pytest.importorskip("torchao", reason="torchao not installed")
+
+        class MixedNoBnNet(torch.nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.conv = torch.nn.Conv2d(3, 8, 3, padding=1)
+                self.act = torch.nn.ReLU()  # unsupported/unprofiled layer
+                self.pool = torch.nn.AdaptiveAvgPool2d(1)
+                self.drop = torch.nn.Dropout(0.1)
+                self.fc = torch.nn.Linear(8, 4)
+
+            def forward(self, x):
+                x = self.act(self.conv(x))
+                x = self.pool(x).flatten(1)
+                return self.fc(self.drop(x))
+
+        torch.manual_seed(4)
+        m = MixedNoBnNet().eval()
+        x = torch.randn(2, 3, 16, 16)
+        prof = bitlens_profile(m, x)
+        plan = {"conv": "FP16", "fc": "W4A8"}
+        text = export_config(prof, runtime="torchao", plan=plan)
+        assert "INCLUDE_BATCHNORM = False" in text
+        apply_plan = self._compile_plan(text)
+        applied = apply_plan(MixedNoBnNet().eval())
+        assert applied.conv.weight.dtype == torch.float16
+        with torch.no_grad():
+            out = applied(x)
+        assert out.shape == (2, 4) and bool(torch.isfinite(out).all())
+
+        # Genuine missing core module entry must still raise RuntimeError.
+        prof_incomplete = bitlens_profile(MixedNoBnNet().eval(), x)
+        prof_incomplete.layers = [l for l in prof_incomplete.layers if l.name != "conv"]
+        incomplete_text = export_config(prof_incomplete, runtime="torchao")
+        incomplete_apply = self._compile_plan(incomplete_text)
+        with pytest.raises(RuntimeError, match="Plan did not cover layers: \\['conv'\\]"):
+            incomplete_apply(MixedNoBnNet().eval())
 
 
 class TestDemoOutlierShowcase:

@@ -88,3 +88,16 @@ test("parseBitLensProfile upgrades legacy v1.0.0 INT8/INT4 profiles seamlessly",
   assert.ok(parsed.profile?.layers[0].metricsByPrecision.W4A8);
 });
 
+test("TorchAO TS generator toggles INCLUDE_BATCHNORM based on profiled layers", () => {
+  const base = structuredClone(PRELOADED_MODELS[0].profile);
+  const target = getTarget("stm32h7-1mb");
+  const withoutBn = generateAllConfigs(base, {}, target).find((c) => c.runtime === "torchao");
+  assert.ok(withoutBn);
+  assert.ok(withoutBn.code.includes("INCLUDE_BATCHNORM = False"));
+
+  base.layers[0] = { ...base.layers[0], name: "stem.1", moduleType: "BatchNorm2d" };
+  const withBn = generateAllConfigs(base, {}, target).find((c) => c.runtime === "torchao");
+  assert.ok(withBn);
+  assert.ok(withBn.code.includes("INCLUDE_BATCHNORM = True"));
+});
+
