@@ -2,7 +2,7 @@
 
 ## Identity & Visual World
 - **Product:** BitLens (`bit-lens-v1.vercel.app`) — Optical Quantization & Silicon Memory Studio by Raido Dex.
-- **Physical Scene:** Late-night embedded engineering workstation — high-contrast dark obsidian PCB surface (`#05070e`) with luminous optical cyan (`#3fd8f0`) quantization beams, signal mint (`#3ee6a8`) pass telemetry, amber (`#ff9e2c`) `INT4` caution stairs, and rose (`#fb7185`) outlier clipping zones.
+- **Physical Scene:** Late-night embedded engineering workstation — high-contrast dark obsidian PCB surface (`#05070e`) with luminous optical cyan (`#3fd8f0`) quantization beams, signal mint (`#3ee6a8`) pass telemetry, violet (`#8b6eff`) `W4A8` mixed planes, amber (`#ff9e2c`) `W4A4` caution stairs, and rose (`#fb7185`) outlier clipping zones.
 
 ## Typography
 - **Display:** `Archivo` (`600`, `700`, `800`) — tight architectural hardware headlines (`-0.03em` tracking).

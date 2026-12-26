@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-emerald)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-slate)](python/pyproject.toml)
 [![Next.js](https://img.shields.io/badge/studio-Next.js%2016-slate)](src/app/page.tsx)
-[![Tests](https://img.shields.io/badge/tests-99%20pytest%20%2B%2011%20TS-brightgreen)](python/tests/)
+[![Tests](https://img.shields.io/badge/tests-107%20pytest%20%2B%2013%20TS-brightgreen)](python/tests/)
 [![Live Studio](https://img.shields.io/badge/live-studio-amber)](https://bit-lens-v1.vercel.app/)
 [![Schema](https://img.shields.io/badge/schema-1.1.0-slate)](python/bitlens/schema.py)
 [![Raido Dex](https://img.shields.io/badge/studio-Raido%20Dex-702EFF)](https://raidodex.vercel.app/)
@@ -24,10 +24,10 @@ Quantizing for embedded targets is still a spreadsheet-and-prayer workflow: run 
 
 ## 30-second quickstart
 
-**Python** (PyTorch or ONNX, Python >= 3.10; install from GitHub source — PyPI distribution not yet published):
+**Python** (PyTorch or ONNX, Python >= 3.10; install from the `v1.0.0` GitHub source or release assets):
 
 ```bash
-pip install "git+https://github.com/raidodex/bit-lens.git#subdirectory=python"
+pip install "git+https://github.com/raidodex/bit-lens.git@v1.0.0#subdirectory=python"
 bitlens demo --export demo.bitlens.json --html demo-report.html   # try it instantly
 bitlens profile model.onnx --input-shape 1,3,224,224 --target stm32h7-1mb --export model.bitlens.json
 # Optional real calibration batch (.npy / .npz loaded safely with allow_pickle=False):
@@ -36,7 +36,7 @@ bitlens profile model.onnx --input-shape 1,3,224,224 --calibration-data calib.np
 bitlens profile model.pt --trust-pickle --input-shape 1,3,224,224 --target stm32h7-1mb --export model.bitlens.json
 ```
 
-The profiler calibrates on a batch of 16 samples by default (`--calibration-batch`) or a caller-provided `.npy` / `.npz` tensor (`--calibration-data`) so trailing normalization and classifier layers see smooth 128-bin histograms, while SRAM, FLOPs and `inputShape` always describe a single inference (`B = 1`). By default `bitlens profile` attempts `weights_only=True` deserialization and blocks full pickled `nn.Module` deserialization unless `--trust-pickle` is passed; this reduces arbitrary pickle code-execution exposure on the CLI but does not make arbitrary untrusted checkpoint files completely safe against residual denial-of-service or memory-corruption risks (prefer trusted checkpoints or `.onnx` graphs; see [SECURITY.md](SECURITY.md)). ONNX imports use `onnx >= 1.21.0` with two-phase external-data path validation inside the model directory. Current local verification covers **99 passing pytest + 3 optional skipped (`102` collected, `torchao` extra)** and **11 TypeScript studio tests** (`npm test`).
+The profiler calibrates on a batch of 16 samples by default (`--calibration-batch`) or a caller-provided `.npy` / `.npz` tensor (`--calibration-data`) so trailing normalization and classifier layers see smooth 128-bin histograms, while SRAM, FLOPs and `inputShape` always describe a single inference (`B = 1`). By default `bitlens profile` attempts `weights_only=True` deserialization and blocks full pickled `nn.Module` deserialization unless `--trust-pickle` is passed; this reduces arbitrary pickle code-execution exposure on the CLI but does not make arbitrary untrusted checkpoint files completely safe against residual denial-of-service or memory-corruption risks (prefer trusted checkpoints or `.onnx` graphs; see [SECURITY.md](SECURITY.md)). ONNX imports use `onnx >= 1.21.0` with two-phase external-data path validation inside the model directory. Current test verification covers **107 passed, 0 skipped, 0 failed** Python tests when optional `torchao` (`0.18.0`) is installed, **102 passed, 5 skipped, 0 failed** when `torchao` is absent (the five skips are the optional `torchao` runtime E2E tests), and **13 passed, 0 failed** TypeScript studio tests (`npm test`).
 
 ```python
 import torch
@@ -117,11 +117,11 @@ Dark, dense, DevTools-flavored (`bg-slate-950`, crisp monospace telemetry):
 
 - **Header HUD**: animated Flash and Peak SRAM gauges (crimson pulse when over budget), compression ratio vs FP32, FLOPs-weighted network SQNR health, hardware target switcher
 - **Layer Flamegraph** (HTML5 canvas): weight Flash waterfall with SRAM lifetime overlay and dashed ceiling, or the SQNR skyline with outlier warning glyphs; hover tooltips, click to inspect
-- **Deep Tensor Inspector**: 128-bin weight and activation histograms with the live quantization grid drawn over them (16 levels for INT4, 64 representative ticks for INT8, symmetric vs asymmetric as appropriate) and the shaded clipping zone outside ±p99.9
+- **Deep Tensor Inspector**: 128-bin weight and activation histograms with the live quantization grid drawn over them (`W8A8`: 64 representative ticks across symmetric weights and asymmetric activations; `W4A8`: 16 symmetric weight levels and 64 representative asymmetric activation ticks; `W4A4`: 16 symmetric weight levels and 16 asymmetric activation levels) and the shaded clipping zone outside ±p99.9
 - **Outlier Radar**: flagged quantization-fragile layers (capped at 8 in the sidebar) with real diagnostics (step inflation, kurtosis, SQNR) and one-click Pin to FP16 / W8A8
 - **Mixed-Precision Sandbox**: searchable, sortable, virtualized layer table with `FP32 | FP16 | W8A8 | W4A8 | W4A4` pill toggles
 - **Auto-Fit to Hardware**: greedy sensitivity-aware solver; downgrades by smallest SQNR loss per KB saved until the budget holds, then upgrades the most sensitive layers until 92% utilization
-- **1-Click Export**: pure Python torchao mixed-precision script with FP16 dtype boundary hooks, ONNX Runtime `quantize_static` (`CalibrationDataReader` + node exclusion mapping), and TFLite Micro conversion script + separate companion `_arena.h` CMSIS-NN C header sized from the active mixed-precision Peak SRAM solve
+- **1-Click Export**: pure Python torchao mixed-precision script with FP16 dtype boundary hooks, ONNX Runtime `quantize_static` (`CalibrationDataReader` + node exclusion mapping), and TFLite Micro conversion script + separate companion `_arena.h` CMSIS-NN C header sized from the active mixed-precision Peak SRAM solve. Note on manual TorchAO `plan` dictionaries: `_resolve_plan()` validates precision names but iterates over `profile.layers`, so manual keys absent from `profile.layers`—such as misspelled layer names or `BatchNorm1d`/`2d`/`3d` entries when profiled with default `include_batchnorm=False`—are silently ignored (leaving mismatched layers at `default_precision` and unprofiled BatchNorm excluded from TorchAO targets rather than raising).
 
 ## Hardware targets
 
@@ -216,7 +216,7 @@ npm install && npm run lint && npm run typecheck && npm test && npm run build
 python3 scripts/generate_preloaded_profiles.py
 ```
 
-The Python test suite (**107 unit & E2E tests**, with **5 `torchao` E2E tests** running automatically when `torchao` is installed and skipped cleanly when `torchao` is absent, plus **13 TypeScript studio tests** via `npm test`) verifies the SQNR math against closed-form bounds (uniform 8-bit lands at 48.1 dB, matching `10 log10(4 * 127^2)` exactly), zero-including asymmetric quantization grids, scale-invariant excess kurtosis, the post-ReLU zero-inflation guard on the outlier ratio, per-tensor quantization of 1D normalization weights, separate `W8A8` / `W4A8` / `W4A4` SRAM and metric accounting, ONNX external-data path validation across graphs and `FunctionProto` definitions, DOM-safe HTML report bundling, `--trust-pickle` and `allow_pickle=False` calibration guards, ONNX Runtime `CalibrationDataReader` execution, and pure-Python + companion C header TFLite Micro exports.
+The Python test suite (**107 passed, 0 skipped, 0 failed** when optional `torchao` (`0.18.0`) is installed; **102 passed, 5 skipped, 0 failed** when optional `torchao` is absent because the 5 `torchao` E2E tests skip cleanly, plus **13 passed, 0 failed** TypeScript studio tests via `npm test`) verifies the SQNR math against closed-form bounds (uniform 8-bit lands at 48.1 dB, matching `10 log10(4 * 127^2)` exactly), zero-including asymmetric quantization grids, scale-invariant excess kurtosis, the post-ReLU zero-inflation guard on the outlier ratio, per-tensor quantization of 1D normalization weights, separate `W8A8` / `W4A8` / `W4A4` SRAM and metric accounting, ONNX external-data path validation across graphs and `FunctionProto` definitions, DOM-safe HTML report bundling, `--trust-pickle` and `allow_pickle=False` calibration guards, ONNX Runtime `CalibrationDataReader` execution, and pure-Python + companion C header TFLite Micro exports.
 
 ## Security & Studio
 
