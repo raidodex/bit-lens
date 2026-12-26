@@ -2,13 +2,16 @@
 
 All notable changes to **BitLens** will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and schema/package versions align with semantic versioning.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with package/app version (`1.0.0`) and `.bitlens.json` profile schema version (`1.1.0`) tracked independently.
 
-## [Unreleased] — Schema v1.1.0 & Security Hardening
+## [Unreleased] — Package 1.0.0 / Schema v1.1.0 & Security Hardening
 
 ### Security
-- **ONNX external-data traversal guard (`profiler.py`, `pyproject.toml`):** Raised minimum `onnx` dependency to `>= 1.21.0` (`requires-python >= 3.10`) and replaced single-step `onnx.load()` with two-phase validated loading (`load_external_data=False`, validating all graph/subgraph external tensor locations and symlinks stay strictly inside the model directory prior to loading external blobs).
-- **Standalone HTML report DOM XSS elimination (`html_bundler.py`):** Replaced `tr.innerHTML` and legend `innerHTML` string concatenation with `document.createElement` + `textContent`, escaped `<`/`>`/`&`/`\u2028`/`\u2029` inside embedded JSON payloads, validated `target_id` through `get_target`, and HTML-escaped static attribute/text substitutions.
+- **ONNX external-data traversal guard (`profiler.py`, `pyproject.toml`):** Raised minimum `onnx` dependency to `>= 1.21.0` (`requires-python >= 3.10`) and replaced single-step `onnx.load()` with two-phase descriptor-validated loading (`onnx.load_from_string()` after identity-checked read, recursive inspection across `GraphProto`, nested subgraphs, sparse initializers, and `FunctionProto` nodes/subgraphs, plus private temporary directory staging prior to `load_external_data_for_model`). Documented residual OS-level Windows reparse-point TOCTOU assumptions in `SECURITY.md`.
+- **TorchAO BatchNorm coverage & CI parity (`config_export.py`, `config-generators.ts`):** Derived `INCLUDE_BATCHNORM` from `profile.layers` in both Python and TypeScript TorchAO exporters so default profiles (`include_batchnorm=False`) exclude BatchNorm from `targets` cleanly without masking genuinely missing profiled layers, while `include_batchnorm=True` retains strict coverage validation.
+- **Standalone HTML report fixes & DOM XSS elimination (`html_bundler.py`):** Replaced `tr.innerHTML` and legend `innerHTML` string concatenation with `document.createElement` + `textContent`, escaped `<`/`>`/`&`/`\u2028`/`\u2029` inside embedded JSON payloads, fixed the `#m-target` `<b id="m-target"></b>` tag replacement + target allowlist enforcement, and updated table headers to `SQNR W8A8`, `SQNR W4A8`, `SQNR W4A4`, and `flash W8A8`.
+- **TFLite Micro companion header & alignment portability (`config_export.py`, `config-generators.ts`):** Paired `COMPANION_HEADER` with the requested `output` stem (`<stem>_arena.h`) and added cross-compiler `BITLENS_ALIGN16` macros supporting C11 `_Alignas(16)`, C++11 `alignas(16)`, GCC/Clang `__attribute__((aligned(16)))`, and MSVC `__declspec(align(16))` (with `#error` on unsupported compilers).
+- **Packaging & CI (`.github/workflows/ci.yml`, `pyproject.toml`):** Fixed invalid `[test,onnx]` extra to `[test,ort]`, replaced missing `python/README.md` reference with inline PEP 621 `[project.readme]` metadata verified via `sdist` + `wheel` builds, and added a dedicated `torchao` CI job running `TestTorchaoPlanEndToEnd` with zero skips permitted.
 - **Exporter string & filename safety (`config_export.py`, `config-generators.ts`):** Escaped comments/docstrings and switched Python string literal emission to `repr()` / `JSON.stringify()` with sanitized output filename stems.
 - **Safe calibration loader (`cli.py`):** Added `--calibration-data` for `.npy`/`.npz` arrays loaded strictly with `allow_pickle=False`.
 - **Upload validation (`ProfileDropzone.tsx`, `upload-validation.ts`, `bitlens-schema.ts`):** Enforced 0-byte and 50 MB upload limits plus strict enum, `shape`, unique non-negative layer index, and non-negativity checks in both TypeScript and Python loaders.

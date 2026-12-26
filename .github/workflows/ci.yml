@@ -58,20 +58,83 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install BitLens with ONNX and test dependencies
+      - name: Install BitLens with test and ORT dependencies
         run: |
           python -m pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install "onnx>=1.21.0" "onnxruntime>=1.18.0"
-          pip install -e "./python[test,onnx]"
+          pip install "onnx>=1.21.0" "onnxruntime>=1.18.0" build
+          pip install -e "./python[test,ort]"
+
+      - name: Build Python sdist and wheel cleanly
+        run: |
+          python -m build ./python --outdir /tmp/bitlens-dist
+          python - <<'PY'
+          import tarfile, zipfile
+          from pathlib import Path
+          dists = list(Path("/tmp/bitlens-dist").iterdir())
+          whls = [p for p in dists if p.suffix == ".whl"]
+          tarballs = [p for p in dists if p.name.endswith(".tar.gz")]
+          assert len(whls) == 1 and len(tarballs) == 1, f"Unexpected build outputs: {dists}"
+          with zipfile.ZipFile(whls[0]) as zf:
+              meta_name = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")][0]
+              meta = zf.read(meta_name).decode("utf-8")
+              assert "Name: bitlens" in meta and "Version: 1.0.0" in meta
+              assert "Chrome DevTools for neural network quantization" in meta
+          with tarfile.open(tarballs[0], "r:gz") as tf:
+              pkg_info = [m for m in tf.getmembers() if m.name.endswith("/PKG-INFO")][0]
+              info = tf.extractfile(pkg_info).read().decode("utf-8")
+              assert "Name: bitlens" in info
+          print("Verified sdist and wheel package metadata cleanly.")
+          PY
 
       - name: Verify Python bytecode compilation
         run: python -m compileall -q python/bitlens python/tests scripts/generate_preloaded_profiles.py
 
-      - name: Run pytest suite (including ONNX, ORT, TFLM, and XSS tests)
+      - name: Run pytest suite (ONNX, ORT, TFLM, and HTML XSS tests)
         run: pytest python/tests -v --strict-markers
 
       - name: Verify preloaded profiles stay synchronized with quant_math
         run: |
           python scripts/generate_preloaded_profiles.py
           git diff --exit-code src/data/preloaded-profiles.ts
+
+  torchao:
+    name: TorchAO E2E Verification (Python 3.11)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install BitLens with TorchAO, ONNX, and ORT
+        run: |
+          python -m pip install --upgrade pip
+          pip install "torch>=2.6,<2.16" --index-url https://download.pytorch.org/whl/cpu
+          pip install "torchao==0.18.0" --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+          pip install -e "./python[test,ort]"
+          python -c "import torch, torchao; print(f'torch={torch.__version__} torchao={torchao.__version__}')"
+
+      - name: Run full pytest suite with TorchAO installed (zero skips allowed)
+        run: |
+          pytest python/tests -v --strict-markers --junitxml=torchao-junit.xml
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("torchao-junit.xml").getroot()
+          skipped = [
+              c.attrib.get("name")
+              for c in root.iter("testcase")
+              if c.find("skipped") is not None
+          ]
+          assert not skipped, f"Unexpected skipped tests when torchao is installed: {skipped}"
+          torchao_cases = [
+              c.attrib.get("name")
+              for c in root.iter("testcase")
+              if "torchao" in (c.attrib.get("classname", "") + c.attrib.get("name", "")).lower()
+          ]
+          assert len(torchao_cases) >= 5, f"Expected >=5 TorchAO tests, saw {torchao_cases}"
+          print(f"Verified {len(torchao_cases)} TorchAO E2E tests ran with 0 skipped.")
+          PY

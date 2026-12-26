@@ -118,7 +118,7 @@ Dark, dense, DevTools-flavored (`bg-slate-950`, crisp monospace telemetry):
 - **Header HUD**: animated Flash and Peak SRAM gauges (crimson pulse when over budget), compression ratio vs FP32, FLOPs-weighted network SQNR health, hardware target switcher
 - **Layer Flamegraph** (HTML5 canvas): weight Flash waterfall with SRAM lifetime overlay and dashed ceiling, or the SQNR skyline with outlier warning glyphs; hover tooltips, click to inspect
 - **Deep Tensor Inspector**: 128-bin weight and activation histograms with the live quantization grid drawn over them (16 levels for INT4, 64 representative ticks for INT8, symmetric vs asymmetric as appropriate) and the shaded clipping zone outside ±p99.9
-- **Outlier Radar**: top-5 fragile layers with real diagnostics (step inflation, kurtosis, SQNR) and one-click Pin to FP16 / INT8
+- **Outlier Radar**: flagged quantization-fragile layers (capped at 8 in the sidebar) with real diagnostics (step inflation, kurtosis, SQNR) and one-click Pin to FP16 / W8A8
 - **Mixed-Precision Sandbox**: searchable, sortable, virtualized layer table with `FP32 | FP16 | W8A8 | W4A8 | W4A4` pill toggles
 - **Auto-Fit to Hardware**: greedy sensitivity-aware solver; downgrades by smallest SQNR loss per KB saved until the budget holds, then upgrades the most sensitive layers until 92% utilization
 - **1-Click Export**: pure Python torchao mixed-precision script with FP16 dtype boundary hooks, ONNX Runtime `quantize_static` (`CalibrationDataReader` + node exclusion mapping), and TFLite Micro conversion script + separate companion `_arena.h` CMSIS-NN C header sized from the active mixed-precision Peak SRAM solve
@@ -138,7 +138,7 @@ Dark, dense, DevTools-flavored (`bg-slate-950`, crisp monospace telemetry):
 | Capability | BitLens | Netron | Manual Matplotlib |
 |---|---|---|---|
 | Per-layer weight + activation distributions | yes, one pass | no (structure only) | hours of scripting per model |
-| Simulated SQNR for FP16 / INT8 / INT4 | yes, sym + asym grids | no | write it yourself, verify it yourself |
+| Simulated SQNR for FP16 / W8A8 / W4A8 / W4A4 | yes, sym + asym grids | no | write it yourself, verify it yourself |
 | Outlier ratio + kurtosis flagging | built-in thresholds | no | ad hoc |
 | Flash / Peak SRAM budgeting vs MCU targets | exact bytes + scales | no | spreadsheet |
 | Mixed-precision Pareto auto-fit | greedy solver in-UI | no | manual iteration |
@@ -191,9 +191,13 @@ bitlens/
         └── test_order12_regressions.py       # security, XSS, ONNX traversal, W4A8/W4A4 & exporter regressions
 ```
 
-## Data contract
+## Data contract & versioning
 
-`.bitlens.json` is one flat document (`schemaVersion: "1.1.0"`, with automatic upgrade support for legacy `"1.0.0"` uploads) with per-layer `weightDist` / `activationDist` (129 bin edges + 128 counts), `metricsByPrecision` for all five modes (`FP32`, `FP16`, `W8A8`, `W4A8`, `W4A4`), outlier flags and recommendations. The Python serializer (`python/bitlens/schema.py`) and the TypeScript interfaces (`src/types/bitlens-schema.ts`) are strict mirrors; the studio validates uploads against the same contract. Regenerate the preloaded benchmarks with:
+`.bitlens.json` is one flat document (`schemaVersion: "1.1.0"`, with automatic upgrade support for legacy `"1.0.0"` uploads) with per-layer `weightDist` / `activationDist` (129 bin edges + 128 counts), `metricsByPrecision` for all five modes (`FP32`, `FP16`, `W8A8`, `W4A8`, `W4A4`), outlier flags and recommendations.
+
+Package/application versions (`1.0.0` in `package.json`, `python/pyproject.toml`, and `bitlens.__version__`) and the `.bitlens.json` schema version (`1.1.0`) are intentionally versioned independently: `1.1.0` marks the profile contract change separating `W4A8` from `W4A4`, not a `1.1.0` Python or studio package release.
+
+The Python serializer (`python/bitlens/schema.py`) and the TypeScript interfaces (`src/types/bitlens-schema.ts`) are strict mirrors; the studio validates uploads against the same contract. Regenerate the preloaded benchmarks with:
 
 ```bash
 python3 scripts/generate_preloaded_profiles.py   # drives the real bitlens math, numpy only
@@ -202,8 +206,8 @@ python3 scripts/generate_preloaded_profiles.py   # drives the real bitlens math,
 ## Development
 
 ```bash
-# Python package
-cd python && pip install -e .[test] && python -m pytest tests/ -q
+# Python package (core + ONNX / ONNX Runtime tests; add torchao for TorchAO E2E runtime tests)
+cd python && pip install -e ".[test,ort]" && python -m pytest tests/ -q
 
 # Web studio (from the repository root)
 npm install && npm run lint && npm run typecheck && npm test && npm run build
@@ -212,7 +216,7 @@ npm install && npm run lint && npm run typecheck && npm test && npm run build
 python3 scripts/generate_preloaded_profiles.py
 ```
 
-The Python test suite (**99 unit & E2E tests** passing with PyTorch + `onnx` + `onnxruntime` and **3 optional `torchao` E2E tests** skipped cleanly when `torchao` is absent, plus **11 TypeScript studio tests** via `npm test`) verifies the SQNR math against closed-form bounds (uniform 8-bit lands at 48.1 dB, matching `10 log10(4 * 127^2)` exactly), zero-including asymmetric quantization grids, scale-invariant excess kurtosis, the post-ReLU zero-inflation guard on the outlier ratio, per-tensor quantization of 1D normalization weights, separate `W8A8` / `W4A8` / `W4A4` SRAM and metric accounting, ONNX external-data path validation, DOM-safe HTML report bundling, `--trust-pickle` and `allow_pickle=False` calibration guards, ONNX Runtime `CalibrationDataReader` execution, and pure-Python + companion C header TFLite Micro exports.
+The Python test suite (**107 unit & E2E tests**, with **5 `torchao` E2E tests** running automatically when `torchao` is installed and skipped cleanly when `torchao` is absent, plus **13 TypeScript studio tests** via `npm test`) verifies the SQNR math against closed-form bounds (uniform 8-bit lands at 48.1 dB, matching `10 log10(4 * 127^2)` exactly), zero-including asymmetric quantization grids, scale-invariant excess kurtosis, the post-ReLU zero-inflation guard on the outlier ratio, per-tensor quantization of 1D normalization weights, separate `W8A8` / `W4A8` / `W4A4` SRAM and metric accounting, ONNX external-data path validation across graphs and `FunctionProto` definitions, DOM-safe HTML report bundling, `--trust-pickle` and `allow_pickle=False` calibration guards, ONNX Runtime `CalibrationDataReader` execution, and pure-Python + companion C header TFLite Micro exports.
 
 ## Security & Studio
 

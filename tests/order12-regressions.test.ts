@@ -111,3 +111,28 @@ test("TorchAO TS generator toggles INCLUDE_BATCHNORM based on profiled layers", 
   assert.ok(withBn.code.includes("INCLUDE_BATCHNORM = True"));
 });
 
+test("Python and TypeScript TFLite Micro arena parity on equivalent layer budgets", () => {
+  const base = structuredClone(PRELOADED_MODELS[0].profile);
+  const synLayer = {
+    ...base.layers[0],
+    index: 0,
+    name: "layer0",
+    metricsByPrecision: {
+      FP32: { weightSqnrDb: 80, activationSqnrDb: 80, combinedSqnrDb: 80, flashBytes: 128, workingSramBytes: 4096 },
+      FP16: { weightSqnrDb: 70, activationSqnrDb: 70, combinedSqnrDb: 70, flashBytes: 64, workingSramBytes: 2048 },
+      W8A8: { weightSqnrDb: 48, activationSqnrDb: 46, combinedSqnrDb: 46, flashBytes: 36, workingSramBytes: 1024 },
+      W4A8: { weightSqnrDb: 24, activationSqnrDb: 46, combinedSqnrDb: 24, flashBytes: 20, workingSramBytes: 1024 },
+      W4A4: { weightSqnrDb: 24, activationSqnrDb: 20, combinedSqnrDb: 20, flashBytes: 20, workingSramBytes: 512 },
+    },
+  };
+  const doc: BitLensProfile = { ...base, modelName: "Toy", layers: [synLayer] };
+  const target = getTarget("stm32h7-1mb");
+
+  const fp32Tflm = generateAllConfigs(doc, { 0: "FP32" }, target).find((c) => c.runtime === "tflitemicro")!;
+  const w4a4Tflm = generateAllConfigs(doc, { 0: "W4A4" }, target).find((c) => c.runtime === "tflitemicro")!;
+  assert.ok(fp32Tflm.code.includes("BITLENS_TENSOR_ARENA_BYTES = 5120"));
+  assert.ok(fp32Tflm.companionFiles![0].code.includes("#define BITLENS_TENSOR_ARENA_SIZE (5 * 1024)"));
+  assert.ok(w4a4Tflm.code.includes("BITLENS_TENSOR_ARENA_BYTES = 4096"));
+  assert.ok(w4a4Tflm.companionFiles![0].code.includes("#define BITLENS_TENSOR_ARENA_SIZE (4 * 1024)"));
+});
+
