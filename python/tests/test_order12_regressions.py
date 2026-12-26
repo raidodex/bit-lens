@@ -135,6 +135,50 @@ def test_p0_tflitemicro_rejects_unsupported_precision() -> None:
         export_config(prof, runtime="tflitemicro", plan={"layer0": "INT2"})
 
 
+def test_order12_6_tflm_companion_header_matches_output_stem_and_portable_alignment(tmp_path: Path) -> None:
+    from bitlens.config_export import generate_tflitemicro_header
+
+    prof = _dummy_profile(model_name="DifferentModelName")
+    nested_dir = tmp_path / "nested dir"
+    for fname, expected_hdr in (
+        ("custom.py", "custom_arena.h"),
+        ("my model.v1.py", "my model.v1_arena.h"),
+    ):
+        out_py = nested_dir / fname
+        code = export_config(prof, runtime="tflitemicro", plan={"layer0": "W8A8"}, output=out_py)
+        tree = ast.parse(code)
+        compile(tree, "<tflm-custom>", "exec")
+        companion_vals = [
+            node.value.value
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "COMPANION_HEADER"
+            and isinstance(node.value, ast.Constant)
+        ]
+        assert companion_vals == [expected_hdr]
+        assert (nested_dir / expected_hdr).is_file()
+        assert expected_hdr in code
+
+    header = generate_tflitemicro_header(prof, plan={"layer0": "W8A8"})
+    for expected_token in (
+        "#ifndef BITLENS_ALIGN16",
+        "__STDC_VERSION__ >= 201112L",
+        "_Alignas(16)",
+        "__cplusplus >= 201103L",
+        "alignas(16)",
+        "defined(__GNUC__) || defined(__clang__)",
+        "__attribute__((aligned(16)))",
+        "defined(_MSC_VER)",
+        "__declspec(align(16))",
+        "error \"Unsupported compiler",
+        "BITLENS_ALIGN16",
+        "static unsigned char bitlens_tensor_arena[BITLENS_TENSOR_ARENA_SIZE];",
+    ):
+        assert expected_token in header
+
+
 def test_p0_html_bundler_neutralizes_dom_xss_and_attr_injection() -> None:
     payloads = [
         "<script>alert(1)</script>",

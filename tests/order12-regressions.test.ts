@@ -21,6 +21,16 @@ test("TFLite Micro TS generator keeps Python pure and emits companion C header",
   assert.ok(!tflm.code.includes("static unsigned char bitlens_tensor_arena"));
   assert.ok(tflm.companionFiles && tflm.companionFiles.length >= 1);
   assert.ok(tflm.companionFiles[0].code.includes("static unsigned char bitlens_tensor_arena"));
+  for (const token of [
+    "#ifndef BITLENS_ALIGN16",
+    "_Alignas(16)",
+    "alignas(16)",
+    "__attribute__((aligned(16)))",
+    "__declspec(align(16))",
+    'error "Unsupported compiler',
+  ]) {
+    assert.ok(tflm.companionFiles[0].code.includes(token), `missing ${token} in C header`);
+  }
 });
 
 test("ORT TS generator uses CalibrationDataReader instead of invalid calibration_data", () => {

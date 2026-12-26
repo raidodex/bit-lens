@@ -383,9 +383,22 @@ export function generateTfliteMicroConfig(
 /* 1.25x safety margin over the profiled peak, rounded up to whole KB. */
 #define BITLENS_TENSOR_ARENA_SIZE (${arenaKb} * 1024)
 
-#if defined(__GNUC__)
-__attribute__((aligned(16)))
+/* Portable 16-byte alignment for CMSIS-NN / TFLite Micro SIMD kernels. */
+#ifndef BITLENS_ALIGN16
+#  if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#    define BITLENS_ALIGN16 _Alignas(16)
+#  elif defined(__cplusplus) && __cplusplus >= 201103L
+#    define BITLENS_ALIGN16 alignas(16)
+#  elif defined(__GNUC__) || defined(__clang__)
+#    define BITLENS_ALIGN16 __attribute__((aligned(16)))
+#  elif defined(_MSC_VER)
+#    define BITLENS_ALIGN16 __declspec(align(16))
+#  else
+#    error "Unsupported compiler: define BITLENS_ALIGN16 for 16-byte tensor arena alignment."
+#  endif
 #endif
+
+BITLENS_ALIGN16
 static unsigned char bitlens_tensor_arena[BITLENS_TENSOR_ARENA_SIZE];
 
 #endif /* BITLENS_ARENA_CONFIG_H */
