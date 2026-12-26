@@ -47,8 +47,13 @@ def _parse_shape(raw: str) -> List[int]:
     return shape
 
 
-def _load_model(path: Path):
-    """Load a torch module from ``.pt`` / ``.pth`` or convert an ``.onnx`` graph."""
+def _load_model(path: Path, *, trust_pickle: bool = False):
+    """Load a torch module from ``.pt`` / ``.pth`` or convert an ``.onnx`` graph.
+
+    Safe tensor-only deserialization (``weights_only=True``) is attempted first
+    unless ``trust_pickle=True`` is explicitly requested, because arbitrary
+    ``.pt``/``.pth`` pickle payloads execute code upon load.
+    """
     import torch
 
     suffix = path.suffix.lower()
@@ -57,13 +62,24 @@ def _load_model(path: Path):
 
         return load_onnx_as_module(str(path))
     if suffix in (".pt", ".pth", ".ckpt"):
-        obj = torch.load(str(path), map_location="cpu", weights_only=False)
+        if trust_pickle:
+            obj = torch.load(str(path), map_location="cpu", weights_only=False)
+        else:
+            try:
+                obj = torch.load(str(path), map_location="cpu", weights_only=True)
+            except Exception as exc:
+                raise typer.BadParameter(
+                    f"{path} could not be loaded safely with weights_only=True "
+                    "(full pickled nn.Module checkpoints can run arbitrary code on load). "
+                    "Pass --trust-pickle ONLY if you trust this file's origin, "
+                    "export to .onnx, or call bitlens.profile(model, sample) from Python."
+                ) from exc
         if hasattr(obj, "eval") and hasattr(obj, "parameters"):
             return obj
         raise typer.BadParameter(
             f"{path} contains {type(obj).__name__}, not an nn.Module. "
-            "Export the full module (torch.save(model)) or use the Python API "
-            "bitlens.profile(model, sample_input)."
+            "Export the full module (torch.save(model)) and pass --trust-pickle "
+            "for trusted files, export an .onnx graph, or use bitlens.profile(model, sample_input)."
         )
     raise typer.BadParameter(f"Unsupported model format {suffix!r}; use .pt, .pth or .onnx")
 
@@ -203,6 +219,11 @@ def profile(
     export: Optional[Path] = typer.Option(None, "--export", "-o", help="Write the .bitlens.json profile here"),
     html: Optional[Path] = typer.Option(None, "--html", help="Write a standalone single-file HTML report here"),
     device: str = typer.Option("cpu", "--device", help="Torch device for the calibration pass"),
+    trust_pickle: bool = typer.Option(
+        False,
+        "--trust-pickle",
+        help="Opt into unsafe pickle deserialization (weights_only=False) for trusted full nn.Module .pt/.pth checkpoints",
+    ),
     calibration_batch: int = typer.Option(
         16,
         "--calibration-batch",
@@ -220,7 +241,7 @@ def profile(
         # The batch dimension comes from --calibration-batch; the remaining
         # dims describe one inference sample.
         shape[0] = calibration_batch
-    loaded = _load_model(model)
+    loaded = _load_model(model, trust_pickle=trust_pickle)
     with console.status(f"[cyan]Calibrating {model.name} on {device} (B={calibration_batch})...[/cyan]"):
         import torch
 

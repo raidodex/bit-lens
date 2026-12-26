@@ -213,15 +213,16 @@ class TestProfilerEndToEnd:
                 )
 
 
+@pytest.fixture(scope="class")
+def batch_profile() -> object:
+    torch.manual_seed(11)
+    model = ToyConvNet()
+    sample = torch.randn(16, 3, 64, 64)
+    return bitlens_profile(model, sample, target="stm32h7-1mb")
+
+
 class TestCalibrationBatchDecoupling:
     """B = 16 calibration samples, single-inference deployment numbers."""
-
-    @pytest.fixture(scope="class")
-    def batch_profile(self) -> object:
-        torch.manual_seed(11)
-        model = ToyConvNet()
-        sample = torch.randn(16, 3, 64, 64)
-        return bitlens_profile(model, sample, target="stm32h7-1mb")
 
     def test_trailing_layers_see_all_batch_samples(self, batch_profile) -> None:
         norm_layer = next(l for l in batch_profile.layers if l.name == "norm")
@@ -560,3 +561,25 @@ class TestOnnxImporter:
         onnx.save(model, str(path))
         with pytest.raises(ValueError, match="Gelu"):
             load_onnx_as_module(str(path))
+
+
+class TestCliSecurityGuard:
+    def test_pickle_module_blocked_unless_trusted(self, tmp_path: Path) -> None:
+        from typer.testing import CliRunner
+        from bitlens.cli import app
+
+        pt_path = tmp_path / "toy_full.pt"
+        torch.save(ToyConvNet(), pt_path)
+
+        runner = CliRunner()
+        res_blocked = runner.invoke(app, ["profile", str(pt_path), "--input-shape", "1,3,64,64"])
+        assert res_blocked.exit_code != 0
+        assert "--trust-pickle" in res_blocked.output
+
+        out_json = tmp_path / "out.bitlens.json"
+        res_ok = runner.invoke(
+            app,
+            ["profile", str(pt_path), "--input-shape", "1,3,64,64", "--trust-pickle", "--export", str(out_json)],
+        )
+        assert res_ok.exit_code == 0, res_ok.output
+        assert out_json.exists()

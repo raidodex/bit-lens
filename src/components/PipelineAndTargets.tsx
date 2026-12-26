@@ -13,9 +13,9 @@ interface PipelineAndTargetsProps {
   onSelectTarget: (id: string) => void;
 }
 
-const SNIPPET = `pip install bitlens
+const SNIPPET = `pip install "git+https://github.com/raidodex/bit-lens.git#subdirectory=python"
 bitlens demo --export demo.bitlens.json --html report.html
-bitlens profile model.pt \\
+bitlens profile model.onnx \\
   --input-shape 1,3,224,224 \\
   --target stm32h7-1mb --export model.bitlens.json`;
 
@@ -128,9 +128,9 @@ export function PipelineAndTargets({
 
               <pre className="bl-well overflow-x-auto rounded-xl p-4 font-mono text-xs leading-7 text-[#dbe4f7]">
                 <code>
-                  <span className="text-[#788aa8]"># install standalone profiler</span>
+                  <span className="text-[#788aa8]"># install Python profiler from GitHub source</span>
                   {"\n"}
-                  <span className="text-[#3ee6a8]">pip</span> install bitlens{"\n\n"}
+                  <span className="text-[#3ee6a8]">pip</span> install &quot;git+https://github.com/raidodex/bit-lens.git#subdirectory=python&quot;{"\n\n"}
                   <span className="text-[#788aa8]">
                     # emit demo profile + offline HTML report
                   </span>
@@ -138,10 +138,10 @@ export function PipelineAndTargets({
                   <span className="text-[#3fd8f0]">bitlens</span> demo --export demo.bitlens.json
                   --html report.html{"\n\n"}
                   <span className="text-[#788aa8]">
-                    # profile PyTorch / ONNX checkpoint against target MCU
+                    # profile ONNX (or trusted .pt with --trust-pickle)
                   </span>
                   {"\n"}
-                  <span className="text-[#3fd8f0]">bitlens</span> profile model.pt \{"\n"}
+                  <span className="text-[#3fd8f0]">bitlens</span> profile model.onnx \{"\n"}
                   {"  "}--input-shape 1,3,224,224 \{"\n"}
                   {"  "}--target stm32h7-1mb --export model.bitlens.json
                 </code>

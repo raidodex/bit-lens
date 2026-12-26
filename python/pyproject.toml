@@ -9,7 +9,7 @@ description = "Chrome DevTools for neural network quantization: per-layer weight
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-authors = [{ name = "BitLens Contributors" }]
+authors = [{ name = "Raido Dex", email = "raido.dex@gmail.com" }]
 keywords = [
     "quantization",
     "edge-ai",
@@ -48,9 +48,9 @@ test = ["pytest>=7.0"]
 dev = ["pytest>=7.0", "ruff>=0.4"]
 
 [project.urls]
-Homepage = "https://github.com/bitlens-dev/bitlens"
-Documentation = "https://github.com/bitlens-dev/bitlens#readme"
-Issues = "https://github.com/bitlens-dev/bitlens/issues"
+Homepage = "https://github.com/raidodex/bit-lens"
+Documentation = "https://github.com/raidodex/bit-lens#readme"
+Issues = "https://github.com/raidodex/bit-lens/issues"
 
 [project.scripts]
 bitlens = "bitlens.cli:main"

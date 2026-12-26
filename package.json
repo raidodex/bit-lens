@@ -9,6 +9,7 @@
     "start": "npx serve out",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "test": "node scripts/run-studio-tests.mjs",
     "python:test": "cd python && python3 -m pytest tests/ -q",
     "python:demo": "cd python && PYTHONPATH=. python3 -m bitlens.cli demo --export ../download/demo.bitlens.json --html ../download/demo-report.html",
     "python:targets": "cd python && PYTHONPATH=. python3 -m bitlens.cli targets",

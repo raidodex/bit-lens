@@ -6,13 +6,14 @@
 
 ![BitLens Studio](docs/studio-preview.png)
 
-[![PyPI](https://img.shields.io/badge/pypi-bitlens-22d3ee)](https://pypi.org/project/bitlens/)
+[![Source: GitHub](https://img.shields.io/badge/github-raidodex%2Fbit--lens-22d3ee)](https://github.com/raidodex/bit-lens)
 [![License: MIT](https://img.shields.io/badge/license-MIT-emerald)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-slate)](python/pyproject.toml)
 [![Next.js](https://img.shields.io/badge/studio-Next.js%2016-slate)](src/app/page.tsx)
-[![Tests](https://img.shields.io/badge/tests-87%20passed-brightgreen)](python/tests/)
-[![Live Demo](https://img.shields.io/badge/live-demo-amber)](https://bitlens.dev)
+[![Tests](https://img.shields.io/badge/tests-83%20pytest%20%2B%205%20TS-brightgreen)](python/tests/)
+[![Live Studio](https://img.shields.io/badge/live-studio-amber)](https://bit-lens-v1.vercel.app/)
 [![Schema](https://img.shields.io/badge/schema-1.0.0-slate)](python/bitlens/schema.py)
+[![Raido Dex](https://img.shields.io/badge/studio-Raido%20Dex-702EFF)](https://raidodex.vercel.app/)
 
 > You wrote the model. The MCU has 512 KB of Flash. Something has to give.
 > BitLens tells you exactly what, where, and for how many dB.
@@ -23,15 +24,17 @@ Quantizing for embedded targets is still a spreadsheet-and-prayer workflow: run 
 
 ## 30-second quickstart
 
-**Python** (PyTorch or ONNX, any `nn.Module`):
+**Python** (PyTorch or ONNX; install from GitHub source — PyPI distribution not yet published):
 
 ```bash
-pip install bitlens
+pip install "git+https://github.com/raidodex/bit-lens.git#subdirectory=python"
 bitlens demo --export demo.bitlens.json --html demo-report.html   # try it instantly
-bitlens profile model.pt --input-shape 1,3,224,224 --target stm32h7-1mb --export model.bitlens.json
+bitlens profile model.onnx --input-shape 1,3,224,224 --target stm32h7-1mb --export model.bitlens.json
+# For full pickled nn.Module .pt checkpoints from a trusted origin only:
+bitlens profile model.pt --trust-pickle --input-shape 1,3,224,224 --target stm32h7-1mb --export model.bitlens.json
 ```
 
-The profiler calibrates on a batch of 16 samples by default (`--calibration-batch`) so trailing LayerNorm and classifier layers see enough activation values for smooth 128-bin histograms, while SRAM, FLOPs and the recorded `inputShape` always describe a single inference.
+The profiler calibrates on a batch of 16 samples by default (`--calibration-batch`) so trailing LayerNorm and classifier layers see enough activation values for smooth 128-bin histograms, while SRAM, FLOPs and the recorded `inputShape` always describe a single inference. By default `bitlens profile` attempts `weights_only=True` deserialization and blocks full pickled `nn.Module` deserialization unless `--trust-pickle` is passed; this reduces arbitrary pickle code-execution exposure on the CLI but does not make arbitrary untrusted checkpoint files completely safe against residual denial-of-service or memory-corruption risks (prefer trusted checkpoints or `.onnx` graphs; see [SECURITY.md](SECURITY.md)). Testing covers **83 passing pytest + 5 optional skipped (`88` collected, `onnx`/`torchao` extras)** and **5 TypeScript studio tests** (`npm test`).
 
 ```python
 import torch
@@ -48,7 +51,7 @@ doc = profile(model, torch.randn(1, 3, 224, 224), export="model.bitlens.json",
 npm install && npm run dev
 ```
 
-Drop `model.bitlens.json` onto the studio, or start from the bundled MobileNetV3-Small, ResNet-18 and ViT-Tiny profiles. Toggle per-layer FP32 | FP16 | INT8 | INT4, hit **Auto-Fit to Hardware**, export the config.
+Drop `model.bitlens.json` onto [bit-lens-v1.vercel.app](https://bit-lens-v1.vercel.app/) (or local dev), or inspect the three bundled reference benchmarks (**MobileNetV3-Small**, **ResNet-18**, and **ViT-Tiny** — synthesized statistical architectures evaluated through the real `bitlens.quant_math` engine). Toggle per-layer `FP32 | FP16 | INT8 | INT4`, hit **Auto-Fit to Hardware**, export the config.
 
 ## Architecture
 
@@ -165,7 +168,7 @@ bitlens/
 │   ├── generate_preloaded_profiles.py        # regenerates src/data/preloaded-profiles.ts
 │   └── probe_outliers.py                     # verifies preloaded outlier bands
 ├── download/                                 # generated demo artifacts (bitlens demo output)
-└── python/                                   # pip install bitlens
+└── python/                                   # install via ./python (`pip install -e ./python`)
     ├── pyproject.toml                        # PEP 621, torch / numpy / onnx / rich / typer
     ├── bitlens/
     │   ├── __init__.py                       # exports profile(), HardwareTargetSpec, export_config()
@@ -197,13 +200,18 @@ python3 scripts/generate_preloaded_profiles.py   # drives the real bitlens math,
 cd python && pip install -e .[test] && python -m pytest tests/ -q
 
 # Web studio (from the repository root)
-npm install && npm run lint && npm run typecheck && npm run dev
+npm install && npm run lint && npm run typecheck && npm test && npm run build
 
 # Regenerate preloaded benchmark profiles
 python3 scripts/generate_preloaded_profiles.py
 ```
 
-The 87-test suite verifies the SQNR math against closed-form bounds (uniform INT8 lands at 48.1 dB, matching `10 log10(4 * 127^2)` exactly), symmetric and asymmetric grid construction, the post-ReLU zero-inflation guard on the outlier ratio, per-tensor quantization of 1D normalization weights, the outlier-flag / recommendation consistency invariant, flash and SRAM formulas (including the 36 B LayerNorm INT8 footprint), calibration-batch SRAM normalization, JSON round-trips, gradient non-mutation, the demo network's genuine outlier showcase (Omega > 25x with all three verdict families present), a full ONNX import round-trip with numerical parity against the torch reference, and the exported torchao `apply_bitlens_plan` running verbatim against the profiled model (every module type resolves, `quantize_` fires on `nn.Linear` only).
+The Python test suite (**83 unit & E2E tests** passing with PyTorch + **5 optional E2E tests** for `onnx` & `torchao` skipped cleanly when optional extras are absent, plus **5 TypeScript studio tests** via `npm test`) verifies the SQNR math against closed-form bounds (uniform INT8 lands at 48.1 dB, matching `10 log10(4 * 127^2)` exactly), symmetric and asymmetric grid construction, the post-ReLU zero-inflation guard on the outlier ratio, per-tensor quantization of 1D normalization weights, the outlier-flag / recommendation consistency invariant, flash and SRAM formulas (including the 36 B LayerNorm INT8 footprint), calibration-batch SRAM normalization, `--trust-pickle` CLI protection, JSON round-trips, gradient non-mutation, the demo network's genuine outlier showcase (Omega > 25x with all three verdict families present), ONNX import round-trip, and exported `torchao` / ONNX Runtime / TFLite Micro configs.
+
+## Security & Studio
+
+- **Security Policy:** See [SECURITY.md](SECURITY.md) (`--trust-pickle` boundary & private reporting at `raido.dex@gmail.com`).
+- **Part of [Raido Dex](https://raidodex.vercel.app):** [OmenDeck](https://github.com/raidodex/OmenDeck) &middot; [StreamLite](https://github.com/raidodex/StreamLite) &middot; [BitLens](https://bit-lens-v1.vercel.app/).
 
 ## License
 

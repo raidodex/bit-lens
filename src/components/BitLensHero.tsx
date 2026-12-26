@@ -269,7 +269,7 @@ export function BitLensHero({
   }, [drawCanvas]);
 
   const copyInstall = () => {
-    navigator.clipboard?.writeText("pip install bitlens");
+    navigator.clipboard?.writeText('pip install "git+https://github.com/raidodex/bit-lens.git#subdirectory=python"');
     setCopiedCli(true);
     window.setTimeout(() => setCopiedCli(false), 1800);
   };
@@ -316,10 +316,10 @@ export function BitLensHero({
               type="button"
               onClick={copyInstall}
               className="inline-flex items-center gap-2 rounded-lg border border-[#1a2540] bg-[#070b16] px-3.5 py-2.5 font-mono text-xs text-[#9eb2d4] transition-colors hover:border-[#3ee6a8]/50 hover:text-[#f2f5fc]"
-              aria-label="Copy pip install bitlens command"
+              aria-label="Copy GitHub source install command"
             >
               <Terminal className="size-3.5 text-[#3ee6a8]" aria-hidden="true" />
-              <span>pip install bitlens</span>
+              <span>install from github</span>
               {copiedCli ? (
                 <Check className="size-3.5 text-[#3ee6a8]" aria-hidden="true" />
               ) : (

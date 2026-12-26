@@ -96,7 +96,7 @@ export function ProfileDropzone({
           value={activeModelId}
           onChange={(e) => onSelectModel(e.target.value)}
           className="absolute inset-0 cursor-pointer appearance-none opacity-0"
-          aria-label="Switch preloaded model"
+          aria-label="Switch preloaded reference benchmark model (synthesized statistics via bitlens.quant_math)"
         >
           {PRELOADED_MODELS.map((model) => (
             <option key={model.id} value={model.id}>

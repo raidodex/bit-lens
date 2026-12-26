@@ -23,6 +23,11 @@ node_modules
 # misc
 .DS_Store
 *.pem
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.test-dist/
+*.egg-info/
 
 # debug
 npm-debug.log*
