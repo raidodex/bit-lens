@@ -521,11 +521,16 @@ class TestOnnxImporter:
         expected = model(sample)
 
         path = tmp_path / "toy.onnx"
-        torch.onnx.export(
-            model, sample, str(path), opset_version=18,
-            input_names=["input"], output_names=["output"],
-            dynamic_axes=None,
-        )
+        import inspect
+        export_kwargs = {
+            "opset_version": 18,
+            "input_names": ["input"],
+            "output_names": ["output"],
+            "dynamic_axes": None,
+        }
+        if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+            export_kwargs["dynamo"] = False
+        torch.onnx.export(model, sample, str(path), **export_kwargs)
         converted = load_onnx_as_module(str(path))
         with torch.no_grad():
             actual = converted(sample.clone())
@@ -565,6 +570,7 @@ class TestOnnxImporter:
 
 class TestCliSecurityGuard:
     def test_pickle_module_blocked_unless_trusted(self, tmp_path: Path) -> None:
+        import re
         from typer.testing import CliRunner
         from bitlens.cli import app
 
@@ -572,9 +578,15 @@ class TestCliSecurityGuard:
         torch.save(ToyConvNet(), pt_path)
 
         runner = CliRunner()
-        res_blocked = runner.invoke(app, ["profile", str(pt_path), "--input-shape", "1,3,64,64"])
+        res_blocked = runner.invoke(
+            app,
+            ["profile", str(pt_path), "--input-shape", "1,3,64,64"],
+            env={"NO_COLOR": "1", "COLUMNS": "240"},
+        )
         assert res_blocked.exit_code != 0
-        assert "--trust-pickle" in res_blocked.output
+        plain_out = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", res_blocked.output)
+        plain_out = re.sub(r"[│\r\n]+", " ", plain_out)
+        assert "--trust-pickle" in plain_out
 
         out_json = tmp_path / "out.bitlens.json"
         res_ok = runner.invoke(
