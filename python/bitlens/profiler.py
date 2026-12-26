@@ -508,14 +508,28 @@ def _axes_source(node: Any, input_names: List[str], initializers: Dict[str, "np.
     return []
 
 
-def _validate_external_data_tensor(tensor: Any, model_dir: Path, external_flag: int) -> bool:
-    """Verify an ONNX TensorProto's external-data reference stays strictly inside ``model_dir``."""
+def _validate_external_data_tensor(
+    tensor: Any,
+    model_dir: Path,
+    external_flag: int,
+    *,
+    context: str = "model",
+) -> Optional[Tuple[str, Path]]:
+    """Verify an ONNX TensorProto's external-data reference stays strictly inside ``model_dir``.
+
+    Returns ``(posix_location, resolved_path)`` when external data is used, or
+    ``None`` for inline tensors.
+    """
     import ntpath
     import os
+    import stat
     from pathlib import PurePosixPath
 
     if getattr(tensor, "data_location", 0) != external_flag:
-        return False
+        return None
+
+    tensor_name = getattr(tensor, "name", "") or "<unnamed>"
+    ref_label = f"{context} / tensor {tensor_name!r}"
 
     ext_map: Dict[str, str] = {}
     for entry in getattr(tensor, "external_data", ()):
@@ -523,19 +537,21 @@ def _validate_external_data_tensor(tensor: Any, model_dir: Path, external_flag: 
 
     loc = ext_map.get("location", "")
     if not loc or not loc.strip():
-        raise ValueError("ONNX external tensor has empty external_data location.")
+        raise ValueError(f"ONNX external tensor ({ref_label}) has empty external_data location.")
     if "\x00" in loc or "\\" in loc or ntpath.splitdrive(loc)[0] or os.path.isabs(loc) or ntpath.isabs(loc):
         raise ValueError(
-            f"Unsafe ONNX external data path {loc!r}: absolute paths, drive letters, backslashes, or NUL bytes are not allowed."
+            f"Unsafe ONNX external data path {loc!r} in {ref_label}: "
+            "absolute paths, drive letters, backslashes, or NUL bytes are not allowed."
         )
     posix_loc = PurePosixPath(loc)
     if posix_loc.is_absolute() or ".." in posix_loc.parts:
         raise ValueError(
-            f"Unsafe ONNX external data path {loc!r}: parent directory traversal outside model directory is rejected."
+            f"Unsafe ONNX external data path {loc!r} in {ref_label}: "
+            "parent directory traversal outside model directory is rejected."
         )
 
-    # Walk each component from model_dir so intermediate symlinks escaping
-    # model_dir are rejected alongside final resolved path checks.
+    # Walk each path segment from model_dir so intermediate symlinks/reparse
+    # escapes are rejected before final resolution.
     cursor = model_dir
     for part in posix_loc.parts:
         if part in ("", "."):
@@ -547,7 +563,8 @@ def _validate_external_data_tensor(tensor: Any, model_dir: Path, external_flag: 
                 target.relative_to(model_dir)
             except ValueError as exc:
                 raise ValueError(
-                    f"Unsafe ONNX external data symlink {loc!r} escapes model directory {model_dir}"
+                    f"Unsafe ONNX external data symlink {loc!r} in {ref_label} "
+                    f"escapes model directory {model_dir}"
                 ) from exc
 
     resolved = (model_dir / Path(*posix_loc.parts)).resolve(strict=False)
@@ -555,12 +572,28 @@ def _validate_external_data_tensor(tensor: Any, model_dir: Path, external_flag: 
         resolved.relative_to(model_dir)
     except ValueError as exc:
         raise ValueError(
-            f"Unsafe ONNX external data path {loc!r} resolves outside model directory {model_dir}"
+            f"Unsafe ONNX external data path {loc!r} in {ref_label} "
+            f"resolves outside model directory {model_dir}"
         ) from exc
+
+    if resolved.is_symlink():
+        target = resolved.resolve(strict=False)
+        try:
+            target.relative_to(model_dir)
+        except ValueError as exc:
+            raise ValueError(
+                f"Unsafe ONNX external data symlink {loc!r} in {ref_label} "
+                f"escapes model directory {model_dir}"
+            ) from exc
 
     if not resolved.is_file():
         raise ValueError(
-            f"Missing or non-file ONNX external data reference {loc!r} (resolved {resolved})."
+            f"Missing or non-file ONNX external data reference {loc!r} in {ref_label} (resolved {resolved})."
+        )
+    st = resolved.stat()
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(
+            f"Non-regular file ONNX external data reference {loc!r} in {ref_label}."
         )
 
     for int_key in ("offset", "length"):
@@ -568,16 +601,140 @@ def _validate_external_data_tensor(tensor: Any, model_dir: Path, external_flag: 
             try:
                 val = int(ext_map[int_key])
             except ValueError as exc:
-                raise ValueError(f"Invalid ONNX external_data {int_key}={ext_map[int_key]!r}") from exc
+                raise ValueError(
+                    f"Invalid ONNX external_data {int_key}={ext_map[int_key]!r} in {ref_label}"
+                ) from exc
             if val < 0:
-                raise ValueError(f"Negative ONNX external_data {int_key}={val}")
+                raise ValueError(
+                    f"Negative ONNX external_data {int_key}={val} in {ref_label}"
+                )
 
-    return True
+    return posix_loc.as_posix(), resolved
+
+
+def _read_regular_file_bytes(path: Path) -> bytes:
+    """Open a resolved regular file safely (``O_NOFOLLOW`` where supported) and read bytes."""
+    import os
+    import stat
+
+    pre_stat = path.stat()
+    if not stat.S_ISREG(pre_stat.st_mode):
+        raise ValueError(f"ONNX path is not a regular file: {path}")
+
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(path), flags)
+    try:
+        fd_stat = os.fstat(fd)
+        if not stat.S_ISREG(fd_stat.st_mode):
+            raise ValueError(f"ONNX path ceased to be a regular file during read: {path}")
+        if pre_stat.st_ino and fd_stat.st_ino and (
+            pre_stat.st_dev != fd_stat.st_dev or pre_stat.st_ino != fd_stat.st_ino
+        ):
+            raise ValueError(f"ONNX file identity changed concurrently during read: {path}")
+        chunks: List[bytes] = []
+        while True:
+            buf = os.read(fd, 1024 * 1024)
+            if not buf:
+                break
+            chunks.append(buf)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _collect_external_data_refs(
+    onnx_model: Any,
+    model_dir: Path,
+    external_flag: int,
+) -> Dict[str, Path]:
+    """Recursively validate all external-data tensors across graphs, subgraphs, and functions."""
+    refs: Dict[str, Path] = {}
+    visited_graphs: set[int] = set()
+    graph_stack: List[Tuple[Any, str]] = []
+
+    def _record_sparse(sparse: Any, ctx: str) -> None:
+        if sparse is None:
+            return
+        for field_name in ("values", "indices"):
+            sub_tensor = getattr(sparse, field_name, None)
+            if sub_tensor is not None:
+                res = _validate_external_data_tensor(
+                    sub_tensor, model_dir, external_flag, context=f"{ctx} ({field_name})"
+                )
+                if res is not None:
+                    refs[res[0]] = res[1]
+
+    def _inspect_attributes(attrs: Any, ctx: str) -> None:
+        for attr in attrs or ():
+            attr_name = getattr(attr, "name", "") or "<attr>"
+            attr_ctx = f"{ctx} / attr {attr_name!r}"
+            if getattr(attr, "HasField", lambda _k: False)("t"):
+                res = _validate_external_data_tensor(attr.t, model_dir, external_flag, context=attr_ctx)
+                if res is not None:
+                    refs[res[0]] = res[1]
+            for t in getattr(attr, "tensors", ()):
+                res = _validate_external_data_tensor(t, model_dir, external_flag, context=attr_ctx)
+                if res is not None:
+                    refs[res[0]] = res[1]
+            if getattr(attr, "HasField", lambda _k: False)("sparse_tensor"):
+                _record_sparse(attr.sparse_tensor, attr_ctx)
+            for sp in getattr(attr, "sparse_tensors", ()):
+                _record_sparse(sp, attr_ctx)
+            if getattr(attr, "HasField", lambda _k: False)("g"):
+                graph_stack.append((attr.g, f"{attr_ctx} / subgraph"))
+            for idx, sub_g in enumerate(getattr(attr, "graphs", ())):
+                graph_stack.append((sub_g, f"{attr_ctx} / subgraph[{idx}]"))
+
+    if getattr(onnx_model, "HasField", lambda _k: False)("graph"):
+        top_name = getattr(onnx_model.graph, "name", "") or "main"
+        graph_stack.append((onnx_model.graph, f"graph {top_name!r}"))
+
+    for f_idx, func in enumerate(getattr(onnx_model, "functions", ())):
+        domain = getattr(func, "domain", "") or "<default>"
+        fname = getattr(func, "name", "") or f"fn_{f_idx}"
+        f_ctx = f"function {domain}::{fname}"
+        _inspect_attributes(getattr(func, "attribute_proto", ()), f_ctx)
+        for n_idx, node in enumerate(getattr(func, "node", ())):
+            op = getattr(node, "op_type", "") or getattr(node, "name", "") or f"node_{n_idx}"
+            _inspect_attributes(getattr(node, "attribute", ()), f"{f_ctx} / node {op!r}")
+
+    while graph_stack:
+        g, g_ctx = graph_stack.pop()
+        g_id = id(g)
+        if g_id in visited_graphs:
+            continue
+        visited_graphs.add(g_id)
+        for init in getattr(g, "initializer", ()):
+            res = _validate_external_data_tensor(init, model_dir, external_flag, context=g_ctx)
+            if res is not None:
+                refs[res[0]] = res[1]
+        for sparse in getattr(g, "sparse_initializer", ()):
+            _record_sparse(sparse, g_ctx)
+        for n_idx, node in enumerate(getattr(g, "node", ())):
+            op = getattr(node, "op_type", "") or getattr(node, "name", "") or f"node_{n_idx}"
+            _inspect_attributes(getattr(node, "attribute", ()), f"{g_ctx} / node {op!r}")
+
+    return refs
 
 
 def _load_onnx_model_safely(path: str) -> Any:
-    """Two-phase ONNX loader rejecting unsafe external-data references before reading blobs."""
+    """Two-phase ONNX loader rejecting unsafe external-data references across graphs and functions.
+
+    Reads the model protobuf once via an identity-checked descriptor, validates
+    every external-data reference across the main graph, nested subgraph
+    attributes, sparse tensors, and ``FunctionProto`` definitions, and copies
+    validated external weight blobs into a private temporary directory before
+    invoking ``onnx.load_external_data_for_model``.
+
+    Residual threat-model limitation: on Windows, Python's ``os.open`` does not
+    enforce ``O_NOFOLLOW`` against mid-open reparse points, leaving a brief
+    TOCTOU window if an attacker has concurrent write access to the model
+    directory. Untrusted ONNX models should reside in user-owned, non-shared
+    directories.
+    """
     import onnx
+    import tempfile
+    from pathlib import PurePosixPath
 
     model_path = Path(path)
     if not model_path.exists():
@@ -587,35 +744,23 @@ def _load_onnx_model_safely(path: str) -> Any:
         raise ValueError(f"ONNX path is not a regular file: {path}")
     model_dir = resolved_model.parent
 
-    onnx_model = onnx.load(str(resolved_model), load_external_data=False)
+    raw_bytes = _read_regular_file_bytes(resolved_model)
+    onnx_model = onnx.load_from_string(raw_bytes)
     external_flag = int(onnx.TensorProto.EXTERNAL)
 
-    has_external = False
-    stack = [onnx_model.graph]
-    while stack:
-        g = stack.pop()
-        for init in g.initializer:
-            if _validate_external_data_tensor(init, model_dir, external_flag):
-                has_external = True
-        for sparse in getattr(g, "sparse_initializer", ()):
-            for sub_tensor in (getattr(sparse, "values", None), getattr(sparse, "indices", None)):
-                if sub_tensor is not None and _validate_external_data_tensor(sub_tensor, model_dir, external_flag):
-                    has_external = True
-        for node in g.node:
-            for attr in getattr(node, "attribute", ()):
-                if getattr(attr, "HasField", lambda _k: False)("t"):
-                    if _validate_external_data_tensor(attr.t, model_dir, external_flag):
-                        has_external = True
-                for t in getattr(attr, "tensors", ()):
-                    if _validate_external_data_tensor(t, model_dir, external_flag):
-                        has_external = True
-                if getattr(attr, "HasField", lambda _k: False)("g"):
-                    stack.append(attr.g)
-                for sub_g in getattr(attr, "graphs", ()):
-                    stack.append(sub_g)
-
-    if has_external:
-        onnx.load_external_data_for_model(onnx_model, str(model_dir))
+    external_refs = _collect_external_data_refs(onnx_model, model_dir, external_flag)
+    if external_refs:
+        with tempfile.TemporaryDirectory(prefix="bitlens_onnx_stage_") as tmp_dir:
+            staging_root = Path(tmp_dir).resolve(strict=True)
+            for posix_loc, resolved_src in external_refs.items():
+                rel_parts = PurePosixPath(posix_loc).parts
+                dest = (staging_root / Path(*rel_parts)).resolve(strict=False)
+                dest.relative_to(staging_root)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                blob = _read_regular_file_bytes(resolved_src)
+                with open(dest, "wb") as out_f:
+                    out_f.write(blob)
+            onnx.load_external_data_for_model(onnx_model, str(staging_root))
     return onnx_model
 
 

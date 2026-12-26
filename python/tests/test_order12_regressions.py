@@ -225,6 +225,207 @@ def test_p0_onnx_rejects_external_data_path_traversal(tmp_path: Path) -> None:
         load_onnx_as_module(str(model_path))
 
 
+def _make_external_tensor(name: str, location: str, dims: List[int] | None = None, offset: str | None = None):
+    import onnx
+    from onnx import TensorProto
+
+    tensor = onnx.TensorProto()
+    tensor.name = name
+    tensor.data_type = TensorProto.FLOAT
+    tensor.dims.extend(dims or [2, 2])
+    tensor.data_location = TensorProto.EXTERNAL
+    e = tensor.external_data.add()
+    e.key = "location"
+    e.value = location
+    if offset is not None:
+        o = tensor.external_data.add()
+        o.key = "offset"
+        o.value = offset
+    return tensor
+
+
+def test_order12_6_onnx_function_proto_and_all_traversal_vectors(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    onnx = pytest.importorskip("onnx")
+    import onnx.helper as oh
+    from onnx import TensorProto
+
+    secret = tmp_path / "secret.bin"
+    secret.write_bytes(np.arange(16, dtype=np.float32).tobytes())
+    model_dir = tmp_path / "models"
+    (model_dir / "nested").mkdir(parents=True)
+    good_blob = model_dir / "nested" / "weights.bin"
+    good_blob.write_bytes(np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32).tobytes())
+
+    # 1. Valid nested external data inside permitted directory loads via staging cleanly.
+    t_ok = _make_external_tensor("ok_w", "nested/weights.bin", [2, 2])
+    ok_model = oh.make_model(
+        oh.make_graph(
+            [oh.make_node("Add", ["x", "ok_w"], ["y"])],
+            "ok_graph",
+            [oh.make_tensor_value_info("x", TensorProto.FLOAT, [2, 2])],
+            [oh.make_tensor_value_info("y", TensorProto.FLOAT, [2, 2])],
+            initializer=[t_ok],
+        ),
+        opset_imports=[oh.make_opsetid("", 17)],
+    )
+    ok_path = model_dir / "valid_nested.onnx"
+    onnx.save(ok_model, str(ok_path))
+    loaded_ok = load_onnx_as_module(str(ok_path))
+    import torch
+    with torch.no_grad():
+        res_ok = loaded_ok(torch.ones((2, 2), dtype=torch.float32))
+    assert float(res_ok[0, 0]) == pytest.approx(2.0)
+
+    # 2. Adversarial locations on main graph (including absolute, drive, UNC, backslash, missing, negative offset).
+    bad_locations = [
+        ("../secret.bin", None),
+        ("nested/../../secret.bin", None),
+        ("..\\secret.bin", None),
+        (str(secret), None),
+        ("C:secret.bin", None),
+        ("/etc/passwd", None),
+        (r"\\127.0.0.1\c$\secret.bin", None),
+        ("//127.0.0.1/c$/secret.bin", None),
+        ("", None),
+        ("missing.bin", None),
+        ("nested/weights.bin", "-4"),
+        ("nested/weights.bin", "abc"),
+    ]
+    for idx, (loc, off) in enumerate(bad_locations):
+        t_bad = _make_external_tensor(f"bad_{idx}", loc, [2, 2], offset=off)
+        bm = oh.make_model(
+            oh.make_graph(
+                [oh.make_node("Identity", ["x"], ["y"])],
+                "g",
+                [oh.make_tensor_value_info("x", TensorProto.FLOAT, [2, 2])],
+                [oh.make_tensor_value_info("y", TensorProto.FLOAT, [2, 2])],
+                initializer=[t_bad],
+            ),
+            opset_imports=[oh.make_opsetid("", 17)],
+        )
+        p = model_dir / f"bad_{idx}.onnx"
+        onnx.save(bm, str(p))
+        with pytest.raises(ValueError):
+            load_onnx_as_module(str(p))
+
+    # 3. Multiple initializers where one valid + one escaping must fail atomically.
+    multi_m = oh.make_model(
+        oh.make_graph(
+            [oh.make_node("Identity", ["x"], ["y"])],
+            "g",
+            [oh.make_tensor_value_info("x", TensorProto.FLOAT, [2, 2])],
+            [oh.make_tensor_value_info("y", TensorProto.FLOAT, [2, 2])],
+            initializer=[_make_external_tensor("good", "nested/weights.bin"), _make_external_tensor("evil", "../secret.bin")],
+        ),
+        opset_imports=[oh.make_opsetid("", 17)],
+    )
+    onnx.save(multi_m, str(model_dir / "multi.onnx"))
+    with pytest.raises(ValueError, match="traversal"):
+        load_onnx_as_module(str(model_dir / "multi.onnx"))
+
+    # 4. FunctionProto external-data bypass (direct Constant node in function).
+    fn_bad = oh.make_function(
+        "adv.domain",
+        "BadFn",
+        ["x"],
+        ["y"],
+        [oh.make_node("Constant", [], ["w"], value=_make_external_tensor("fn_w", "../secret.bin")), oh.make_node("Identity", ["x"], ["y"])],
+        opset_imports=[oh.make_opsetid("", 17), oh.make_opsetid("adv.domain", 1)],
+    )
+    fn_model = oh.make_model(
+        oh.make_graph(
+            [oh.make_node("Identity", ["x"], ["y"])],
+            "g",
+            [oh.make_tensor_value_info("x", TensorProto.FLOAT, [2, 2])],
+            [oh.make_tensor_value_info("y", TensorProto.FLOAT, [2, 2])],
+        ),
+        opset_imports=[oh.make_opsetid("", 17), oh.make_opsetid("adv.domain", 1)],
+        functions=[fn_bad],
+    )
+    onnx.save(fn_model, str(model_dir / "fn_escape.onnx"))
+    with pytest.raises(ValueError, match="function adv.domain::BadFn"):
+        load_onnx_as_module(str(model_dir / "fn_escape.onnx"))
+
+    # 5. Multiple functions where the second function hides a nested GraphProto escaping reference.
+    fn_clean = oh.make_function(
+        "adv.domain", "CleanFn", ["x"], ["y"], [oh.make_node("Identity", ["x"], ["y"])],
+        opset_imports=[oh.make_opsetid("", 17)],
+    )
+    sub_then = oh.make_graph(
+        [oh.make_node("Constant", [], ["z"], value=_make_external_tensor("sub_w", "../secret.bin"))],
+        "then_g", [], [oh.make_tensor_value_info("z", TensorProto.FLOAT, [2, 2])],
+    )
+    sub_else = oh.make_graph(
+        [oh.make_node("Constant", [], ["z"], value=oh.make_tensor("ok_c", TensorProto.FLOAT, [2, 2], [0.0, 0.0, 0.0, 0.0]))],
+        "else_g", [], [oh.make_tensor_value_info("z", TensorProto.FLOAT, [2, 2])],
+    )
+    fn_nested = oh.make_function(
+        "adv.domain", "NestedFn", ["cond"], ["y"],
+        [oh.make_node("If", ["cond"], ["y"], then_branch=sub_then, else_branch=sub_else)],
+        opset_imports=[oh.make_opsetid("", 17)],
+    )
+    fn_nested_model = oh.make_model(
+        oh.make_graph(
+            [oh.make_node("Identity", ["x"], ["y"])],
+            "g",
+            [oh.make_tensor_value_info("x", TensorProto.FLOAT, [2, 2])],
+            [oh.make_tensor_value_info("y", TensorProto.FLOAT, [2, 2])],
+        ),
+        opset_imports=[oh.make_opsetid("", 17)],
+        functions=[fn_clean, fn_nested],
+    )
+    onnx.save(fn_nested_model, str(model_dir / "fn_nested_escape.onnx"))
+    with pytest.raises(ValueError, match="function adv.domain::NestedFn"):
+        load_onnx_as_module(str(model_dir / "fn_nested_escape.onnx"))
+
+    # 6. Symlink / Windows junction escape checks.
+    sym_path = model_dir / "sym_escape.bin"
+    try:
+        os.symlink(secret, sym_path)
+    except OSError:
+        pass
+    else:
+        sym_m = oh.make_model(
+            oh.make_graph(
+                [oh.make_node("Identity", ["x"], ["y"])], "g",
+                [oh.make_tensor_value_info("x", TensorProto.FLOAT, [2, 2])],
+                [oh.make_tensor_value_info("y", TensorProto.FLOAT, [2, 2])],
+                initializer=[_make_external_tensor("sym_w", "sym_escape.bin")],
+            ),
+            opset_imports=[oh.make_opsetid("", 17)],
+        )
+        onnx.save(sym_m, str(model_dir / "sym.onnx"))
+        with pytest.raises(ValueError, match="symlink|outside"):
+            load_onnx_as_module(str(model_dir / "sym.onnx"))
+
+    if sys.platform == "win32":
+        outside_dir = tmp_path / "outside"
+        outside_dir.mkdir()
+        (outside_dir / "j.bin").write_bytes(np.arange(4, dtype=np.float32).tobytes())
+        junc = model_dir / "junc"
+        mk = subprocess.run(["cmd", "/c", "mklink", "/J", str(junc), str(outside_dir)], capture_output=True)
+        if mk.returncode == 0:
+            try:
+                jm = oh.make_model(
+                    oh.make_graph(
+                        [oh.make_node("Identity", ["x"], ["y"])], "g",
+                        [oh.make_tensor_value_info("x", TensorProto.FLOAT, [2, 2])],
+                        [oh.make_tensor_value_info("y", TensorProto.FLOAT, [2, 2])],
+                        initializer=[_make_external_tensor("jw", "junc/j.bin")],
+                    ),
+                    opset_imports=[oh.make_opsetid("", 17)],
+                )
+                onnx.save(jm, str(model_dir / "junc.onnx"))
+                with pytest.raises(ValueError, match="outside|symlink"):
+                    load_onnx_as_module(str(model_dir / "junc.onnx"))
+            finally:
+                subprocess.run(["cmd", "/c", "rmdir", str(junc)], capture_output=True)
+
+
 def test_p1_ort_export_uses_calibration_data_reader() -> None:
     prof = _dummy_profile()
     code = export_config(prof, runtime="onnxruntime", plan={"layer0": "W8A8"})
