@@ -46,7 +46,12 @@ export const metadata: Metadata = {
   ],
   authors: [{ name: "Raido Dex", url: "https://raidodex.vercel.app" }],
   icons: {
-    icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
+    icon: [
+      { url: "/favicon.svg?v=2", type: "image/svg+xml" },
+      { url: "/favicon.ico?v=2", sizes: "32x32", type: "image/x-icon" },
+    ],
+    shortcut: [{ url: "/favicon.ico?v=2" }],
+    apple: [{ url: "/apple-touch-icon.png?v=2", sizes: "180x180", type: "image/png" }],
   },
   openGraph: {
     title: "BitLens | Neural Quantization & Silicon Memory Studio",
