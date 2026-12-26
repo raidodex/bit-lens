@@ -25,6 +25,43 @@ from typing import Dict, List, Sequence
 
 from .quant_math import PRECISION_BITS
 
+CANONICAL_PRECISIONS = ("FP32", "FP16", "W8A8", "W4A8", "W4A4")
+_LEGACY_PRECISION_ALIASES: Dict[str, str] = {
+    "FP32": "FP32",
+    "FP16": "FP16",
+    "W8A8": "W8A8",
+    "INT8": "W8A8",
+    "W4A8": "W4A8",
+    "W4A4": "W4A4",
+    "INT4": "W4A4",
+}
+PRECISION_WEIGHT_BITS: Dict[str, int] = {
+    "FP32": 32,
+    "FP16": 16,
+    "W8A8": 8,
+    "W4A8": 4,
+    "W4A4": 4,
+}
+PRECISION_ACTIVATION_BITS: Dict[str, int] = {
+    "FP32": 32,
+    "FP16": 16,
+    "W8A8": 8,
+    "W4A8": 8,
+    "W4A4": 4,
+}
+
+
+def normalize_precision(precision: str) -> str:
+    """Validate and normalize a precision mode (accepting legacy INT8/INT4 aliases)."""
+    if not isinstance(precision, str):
+        raise ValueError(f"Unsupported precision mode {precision!r}; expected one of {CANONICAL_PRECISIONS}")
+    canonical = _LEGACY_PRECISION_ALIASES.get(precision)
+    if canonical is None:
+        raise ValueError(
+            f"Unsupported precision mode {precision!r}; expected one of {CANONICAL_PRECISIONS} (or legacy INT8/INT4)"
+        )
+    return canonical
+
 
 def _ceil_div(value: int, divisor: int) -> int:
     return -(-value // divisor)
@@ -39,10 +76,10 @@ def weight_flash_bytes(
     output channel for per-channel quantization (multi-dimensional weights),
     or one ``4`` byte scale for per-tensor quantization (``weight_ndim <= 1``,
     the 1D normalization gammas). FP32 and FP16 need no separate scale
-    factors. The 1D path keeps the monotone footprint ordering
-    ``INT4 <= INT8 <= FP16 <= FP32`` for normalization layers.
+    factors.
     """
-    bits = PRECISION_BITS[precision]
+    canonical = normalize_precision(precision)
+    bits = PRECISION_WEIGHT_BITS[canonical]
     base = _ceil_div(int(param_count) * bits, 8)
     if bits in (8, 4):
         overhead = 4 if weight_ndim <= 1 else 4 * int(out_channels)
@@ -55,9 +92,11 @@ def working_sram_bytes(in_elements: int, out_elements: int, precision: str) -> i
     """Working set SRAM bytes for one layer at an activation bit-width.
 
     The input and output activation buffers are simultaneously alive while the
-    layer executes, so both are charged at the activation bit-width.
+    layer executes, so both are charged at the mode's activation bit-width
+    (e.g., 8 bits for ``W8A8`` and ``W4A8``; 4 bits for ``W4A4``).
     """
-    bits = PRECISION_BITS[precision]
+    canonical = normalize_precision(precision)
+    bits = PRECISION_ACTIVATION_BITS[canonical]
     total_elements = int(in_elements) + int(out_elements)
     return _ceil_div(total_elements * bits, 8)
 

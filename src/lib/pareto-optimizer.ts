@@ -70,7 +70,8 @@ export function autoFitToHardware(
   profile: BitLensProfile,
   target: HardwareTargetSpec,
 ): SolverResult {
-  const baseline: PrecisionMode = supports(target, "INT8") ? "INT8" : "FP16";
+  const layerByIndex = new Map(profile.layers.map((l) => [l.index, l]));
+  const baseline: PrecisionMode = supports(target, "W8A8") ? "W8A8" : "FP16";
   const map: PrecisionMap = {};
   for (const layer of profile.layers) {
     map[layer.index] = supports(target, baseline) ? baseline : "FP32";
@@ -92,8 +93,8 @@ export function autoFitToHardware(
     const sramOver = budget.peakSramBytes > target.maxSramBytes;
     let bestIndex = -1;
     let bestRatio = Infinity;
-    let bestFrom: PrecisionMode = "INT8";
-    let bestTo: PrecisionMode = "INT4";
+    let bestFrom: PrecisionMode = "W8A8";
+    let bestTo: PrecisionMode = "W4A8";
 
     for (const layer of profile.layers) {
       const current = map[layer.index];
@@ -130,7 +131,8 @@ export function autoFitToHardware(
     }
 
     if (bestIndex < 0) break; // nothing left to downgrade
-    const layer = profile.layers[bestIndex];
+    const layer = layerByIndex.get(bestIndex);
+    if (!layer) break;
     map[bestIndex] = bestTo;
     moves.push({
       index: bestIndex,

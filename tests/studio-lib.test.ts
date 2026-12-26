@@ -60,24 +60,27 @@ function makeSyntheticNormLayer(): LayerProfile {
     metricsByPrecision: {
       FP32: { weightSqnrDb: 80, activationSqnrDb: 80, combinedSqnrDb: 80, flashBytes: 128, workingSramBytes: 256 },
       FP16: { weightSqnrDb: 74, activationSqnrDb: 74, combinedSqnrDb: 74, flashBytes: 64, workingSramBytes: 128 },
-      INT8: { weightSqnrDb: 48, activationSqnrDb: 46, combinedSqnrDb: 46, flashBytes: 36, workingSramBytes: 64 },
-      INT4: { weightSqnrDb: 22, activationSqnrDb: 20, combinedSqnrDb: 20, flashBytes: 20, workingSramBytes: 32 },
+      W8A8: { weightSqnrDb: 48, activationSqnrDb: 46, combinedSqnrDb: 46, flashBytes: 36, workingSramBytes: 64 },
+      W4A8: { weightSqnrDb: 22, activationSqnrDb: 46, combinedSqnrDb: 22, flashBytes: 20, workingSramBytes: 64 },
+      W4A4: { weightSqnrDb: 22, activationSqnrDb: 20, combinedSqnrDb: 20, flashBytes: 20, workingSramBytes: 32 },
     },
     isOutlierSensitive: false,
-    recommendedPrecision: "INT8",
+    recommendedPrecision: "W8A8",
     recommendationNote: "Keep Layer in INT8/FP16",
   };
 }
 
-test("1D normalization layers use per-tensor 4B scale matching Python planner", () => {
+test("1D normalization layers use per-tensor 4B scale and distinct W4A8/W4A4 SRAM", () => {
   const norm = makeSyntheticNormLayer();
   assert.equal(isPerTensorWeight(norm), true);
   assert.equal(layerFlashBytes(norm, "FP32"), 128);
   assert.equal(layerFlashBytes(norm, "FP16"), 64);
-  assert.equal(layerFlashBytes(norm, "INT8"), 36);
-  assert.equal(layerFlashBytes(norm, "INT4"), 20);
-  assert.equal(layerSramBytes(norm, "INT8"), 64);
-  assert.equal(layerSramBytes(norm, "INT4"), 32);
+  assert.equal(layerFlashBytes(norm, "W8A8"), 36);
+  assert.equal(layerFlashBytes(norm, "W4A8"), 20);
+  assert.equal(layerFlashBytes(norm, "W4A4"), 20);
+  assert.equal(layerSramBytes(norm, "W8A8"), 64);
+  assert.equal(layerSramBytes(norm, "W4A8"), 64);
+  assert.equal(layerSramBytes(norm, "W4A4"), 32);
 });
 
 test("all preloaded benchmark profiles pass strict schema validation & byte parity", () => {
@@ -86,8 +89,10 @@ test("all preloaded benchmark profiles pass strict schema validation & byte pari
     const parsed = parseBitLensProfile(m.profile);
     assert.equal(parsed.ok, true, `${m.id}: ${parsed.error}`);
     for (const l of m.profile.layers) {
-      assert.equal(layerFlashBytes(l, "INT8"), l.metricsByPrecision.INT8.flashBytes);
-      assert.equal(layerSramBytes(l, "INT8"), l.metricsByPrecision.INT8.workingSramBytes);
+      assert.equal(layerFlashBytes(l, "W8A8"), l.metricsByPrecision.W8A8.flashBytes);
+      assert.equal(layerSramBytes(l, "W8A8"), l.metricsByPrecision.W8A8.workingSramBytes);
+      assert.equal(layerFlashBytes(l, "W4A8"), l.metricsByPrecision.W4A8.flashBytes);
+      assert.equal(layerSramBytes(l, "W4A8"), l.metricsByPrecision.W4A8.workingSramBytes);
     }
   }
 });
@@ -129,7 +134,7 @@ test("config exporters match budget peak SRAM and cover every layer", () => {
   const [torchao, ort, tflm] = configs;
   assert.ok(torchao.code.includes("apply_bitlens_plan"));
   assert.ok(ort.code.includes("quantize_static"));
-  assert.ok(tflm.code.includes(`#define BITLENS_TENSOR_ARENA_SIZE (${expectedArenaKb} * 1024)`));
+  assert.ok(tflm.companionFiles && tflm.companionFiles[0].code.includes(`#define BITLENS_TENSOR_ARENA_SIZE (${expectedArenaKb} * 1024)`));
 });
 
 test("parseBitLensProfile rejects malformed uploads clearly", () => {

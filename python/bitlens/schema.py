@@ -17,10 +17,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
+SUPPORTED_SCHEMA_VERSIONS = ("1.0.0", "1.1.0")
 
-#: The four precision modes understood by both the Python profiler and the studio.
-PRECISION_MODES: Sequence[str] = ("FP32", "FP16", "INT8", "INT4")
+#: The canonical precision modes understood by both Python and the studio.
+PRECISION_MODES: Sequence[str] = ("FP32", "FP16", "W8A8", "W4A8", "W4A4")
+
+#: Accepted precision inputs including legacy v1.0.0 aliases.
+VALID_PRECISION_INPUTS: Sequence[str] = ("FP32", "FP16", "W8A8", "W4A8", "W4A4", "INT8", "INT4")
 
 #: Number of histogram bins emitted for every tensor distribution.
 HISTOGRAM_BIN_COUNT = 128

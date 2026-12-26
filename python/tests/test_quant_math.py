@@ -324,7 +324,7 @@ class TestRecommendations:
             activation_sqnr_int8_db=35.0,
             activation_outlier_ratio=5.0,
         )
-        assert mode == "INT8"
+        assert mode == "W8A8"
         assert "High INT4 Weight Degradation" in note
 
     def test_w4a8_branch(self) -> None:
@@ -333,7 +333,7 @@ class TestRecommendations:
             activation_sqnr_int8_db=29.0,
             activation_outlier_ratio=5.0,
         )
-        assert mode == "INT4"
+        assert mode == "W4A8"
         assert "W4A8" in note
 
     def test_default_w8a8_branch(self) -> None:
@@ -342,7 +342,7 @@ class TestRecommendations:
             activation_sqnr_int8_db=25.0,
             activation_outlier_ratio=5.0,
         )
-        assert mode == "INT8"
+        assert mode == "W8A8"
         assert "W8A8" in note
 
     def test_smoothquant_takes_priority(self) -> None:
@@ -356,14 +356,14 @@ class TestRecommendations:
 
     def test_outlier_sensitive_high_sqnr_keeps_int8(self) -> None:
         # Omega > 20 but the activation INT8 SQNR is healthy: surface the
-        # outlier warning and stay at INT8 instead of silently promoting
-        # the layer to INT4.
+        # outlier warning and stay at W8A8 instead of silently promoting
+        # the layer to W4A8.
         mode, note = qm.recommend_precision(
             weight_sqnr_int4_db=25.0,
             activation_sqnr_int8_db=31.0,
             activation_outlier_ratio=24.0,
         )
-        assert mode == "INT8"
+        assert mode == "W8A8"
         assert "Outlier-Sensitive" in note
 
     def test_kurtosis_sensitive_low_sqnr_routes_to_smoothquant(self) -> None:
@@ -385,18 +385,18 @@ class TestRecommendations:
             activation_outlier_ratio=5.0,
             activation_kurtosis=40.0,
         )
-        assert mode == "INT8"
+        assert mode == "W8A8"
         assert "Outlier-Sensitive" in note
 
     def test_outlier_sensitive_never_recommends_int4(self) -> None:
-        # Invariant: isOutlierSensitive=True can never pair with INT4 /
+        # Invariant: isOutlierSensitive=True can never pair with W4A8/W4A4 /
         # "Safe for INT4" notes, whatever the SQNR landscape looks like.
         for omega in (20.1, 30.0, 45.0, 120.0):
             for kurt in (0.0, 15.1, 80.0):
                 for w4 in (5.0, 16.0, 25.0):
                     for a8 in (5.0, 18.0, 29.0, 40.0):
                         mode, note = qm.recommend_precision(w4, a8, omega, kurt)
-                        assert mode in ("FP16", "INT8"), (mode, omega, kurt, w4, a8)
+                        assert mode in ("FP16", "W8A8"), (mode, omega, kurt, w4, a8)
                         assert note != qm.REC_W4A8
 
 
@@ -501,9 +501,9 @@ class TestSchema:
             index=0, name="conv1", module_type="Conv2d", param_count=24, flops=480,
             weight_dist=dist, activation_dist=dist,
             metrics_by_precision={
-                m: PrecisionMetrics(80.0, 80.0, 80.0, 96, 576) for m in ("FP32", "FP16", "INT8", "INT4")
+                m: PrecisionMetrics(80.0, 80.0, 80.0, 96, 576) for m in ("FP32", "FP16", "W8A8", "W4A8", "W4A4")
             },
-            is_outlier_sensitive=False, recommended_precision="INT8",
+            is_outlier_sensitive=False, recommended_precision="W8A8",
             recommendation_note="Standard W8A8 Per-Channel Quantization",
         )
         doc = BitLensProfile(
@@ -512,11 +512,11 @@ class TestSchema:
             layers=[layer],
         )
         data = doc.to_json()
-        assert data["schemaVersion"] == "1.0.0"
+        assert data["schemaVersion"] == "1.1.0"
         assert data["modelName"] == "toy"
         assert data["layers"][0]["moduleType"] == "Conv2d"
-        assert data["layers"][0]["metricsByPrecision"]["INT8"]["flashBytes"] == 96
-        assert set(data["layers"][0]["metricsByPrecision"].keys()) == {"FP32", "FP16", "INT8", "INT4"}
+        assert data["layers"][0]["metricsByPrecision"]["W8A8"]["flashBytes"] == 96
+        assert set(data["layers"][0]["metricsByPrecision"].keys()) == {"FP32", "FP16", "W8A8", "W4A8", "W4A4"}
         assert len(data["layers"][0]["weightDist"]["histogramBins"]) == 129
         assert len(data["layers"][0]["weightDist"]["histogramCounts"]) == 128
         assert data["layers"][0]["weightDist"]["p00_1"] == pytest.approx(-0.08)
@@ -542,7 +542,7 @@ class TestSchema:
         assert data["id"] == "stm32h7-1mb"
         assert data["maxFlashBytes"] == 2 * 1024 * 1024
         assert data["maxSramBytes"] == 1 * 1024 * 1024
-        assert "INT8" in data["supportedPrecisions"]
+        assert "W8A8" in data["supportedPrecisions"]
 
     def test_lazy_profile_import_without_torch(self) -> None:
         # bitlens imports fine in a torch-free process; the attribute resolves
@@ -550,4 +550,4 @@ class TestSchema:
         import bitlens
 
         assert callable(bitlens.export_config)
-        assert bitlens.SCHEMA_VERSION == "1.0.0"
+        assert bitlens.SCHEMA_VERSION == "1.1.0"

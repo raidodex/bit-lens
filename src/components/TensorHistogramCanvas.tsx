@@ -23,7 +23,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fmtDb } from "@/lib/budget-calculator";
-import type { LayerProfile, PrecisionMode, TensorDistribution } from "@/types/bitlens-schema";
+import {
+  PRECISION_ACTIVATION_BITS,
+  PRECISION_WEIGHT_BITS,
+  type LayerProfile,
+  type PrecisionMode,
+  type TensorDistribution,
+} from "@/types/bitlens-schema";
 
 interface TensorHistogramCanvasProps {
   layer: LayerProfile | null;
@@ -35,25 +41,31 @@ type Role = "weight" | "activation";
 const ACCENTS: Record<PrecisionMode, string> = {
   FP32: "rgba(148,163,184,0.55)",
   FP16: "rgba(34,211,238,0.60)",
-  INT8: "rgba(52,211,153,0.65)",
-  INT4: "rgba(251,191,36,0.7)",
+  W8A8: "rgba(52,211,153,0.65)",
+  W4A8: "rgba(196,181,253,0.70)",
+  W4A4: "rgba(251,191,36,0.70)",
 };
 
 /** Symmetric levels from absmax and bit-width: codes -2^(b-1) .. 2^(b-1)-1. */
 function symmetricLevels(dist: TensorDistribution, bits: number): { levels: number[]; scale: number } {
   const qmax = 2 ** (bits - 1) - 1;
   const scale = dist.absMax / (qmax + 1e-8);
-  const codes = qmax + 2; // signed storage range, e.g. -8..+7 for INT4
   const levels: number[] = [];
   for (let k = -(qmax + 1); k <= qmax; k += 1) levels.push(k * scale);
   return { levels, scale };
 }
 
-/** Asymmetric levels from min/max, zero-point included: codes 0 .. 2^b - 1. */
+/** Asymmetric levels from [min(dist.min, 0), max(dist.max, 0)], zero-point included. */
 function asymmetricLevels(dist: TensorDistribution, bits: number): { levels: number[]; scale: number; zeroPoint: number } {
   const qmax = 2 ** bits - 1;
-  const scale = (dist.max - dist.min) / (qmax + 1e-8);
-  const zeroPoint = Math.max(0, Math.min(qmax, Math.round(-dist.min / scale)));
+  const lo = Math.min(dist.min, 0);
+  const hi = Math.max(dist.max, 0);
+  const span = hi - lo;
+  if (span <= 1e-12) {
+    return { levels: [0], scale: 1, zeroPoint: 0 };
+  }
+  const scale = span / qmax;
+  const zeroPoint = Math.max(0, Math.min(qmax, Math.round(-lo / scale)));
   const levels: number[] = [];
   for (let k = 0; k <= qmax; k += 1) levels.push((k - zeroPoint) * scale);
   return { levels, scale, zeroPoint };
@@ -104,15 +116,15 @@ function HistogramPanel({
   const [dims, setDims] = useState({ w: 380, h: 170 });
   const wrapRef = useRef<HTMLDivElement>(null);
 
+  const bits = role === "weight" ? PRECISION_WEIGHT_BITS[mode] : PRECISION_ACTIVATION_BITS[mode];
   const grid = useMemo(() => {
-    const bits = { FP32: 32, FP16: 16, INT8: 8, INT4: 4 }[mode];
-    if (mode === "INT8" || mode === "INT4") {
+    if (bits === 8 || bits === 4) {
       return role === "weight"
         ? symmetricLevels(dist, bits)
         : asymmetricLevels(dist, bits);
     }
     return null;
-  }, [dist, mode, role]);
+  }, [dist, bits, role]);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -192,7 +204,7 @@ function HistogramPanel({
     // quantization grid overlay
     if (grid) {
       const ticks =
-        mode === "INT4" ? grid.levels : representativeTicks(grid.levels);
+        bits === 4 ? grid.levels : representativeTicks(grid.levels);
       ctx.strokeStyle = ACCENTS[mode];
       ctx.lineWidth = 1;
       ticks.forEach((v) => {
@@ -231,14 +243,14 @@ function HistogramPanel({
     ctx.textAlign = "center";
     ctx.fillStyle = "#788aa8";
     ctx.fillText("log10 frequency", pad.l + plotW / 2, h - 5);
-  }, [dims, dist, grid, mode]);
+  }, [dims, dist, grid, mode, bits]);
 
   useEffect(() => {
     draw();
   }, [draw]);
 
   const gridInfo = grid
-    ? mode === "INT4"
+    ? bits === 4
       ? `${grid.levels.length} levels, step ${grid.scale.toPrecision(3)}${
           "zeroPoint" in grid ? `, z = ${(grid as { zeroPoint: number }).zeroPoint}` : ""
         }`

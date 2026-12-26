@@ -588,8 +588,8 @@ def main() -> None:
         profile = model["builder"]()
         payload = profile.to_json()
         flagged = [l.name for l in profile.layers if l.is_outlier_sensitive]
-        flash_int8 = sum(l.metrics_by_precision["INT8"].flash_bytes for l in profile.layers)
-        flash_int4 = sum(l.metrics_by_precision["INT4"].flash_bytes for l in profile.layers)
+        flash_int8 = sum(l.metrics_by_precision["W8A8"].flash_bytes for l in profile.layers)
+        flash_int4 = sum(l.metrics_by_precision["W4A8"].flash_bytes for l in profile.layers)
         recs: dict = {}
         for l in profile.layers:
             recs[l.recommendation_note.split(" (")[0].split(" +")[0][:28]] = recs.get(
@@ -599,7 +599,7 @@ def main() -> None:
             f"{model['label']}: {len(profile.layers)} layers, "
             f"{profile.total_params:,} params, {profile.total_flops/1e6:.1f} MFLOPs\n"
             f"  flagged={len(flagged)} {flagged[:8]}\n"
-            f"  flash INT8={flash_int8/1024:.0f} KB, INT4={flash_int4/1024:.0f} KB\n"
+            f"  flash W8A8={flash_int8/1024:.0f} KB, W4A8={flash_int4/1024:.0f} KB\n"
             f"  recs={recs}"
         )
         entries.append(

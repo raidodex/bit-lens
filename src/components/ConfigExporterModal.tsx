@@ -114,6 +114,7 @@ export function ConfigExporterModal({
   target,
 }: ConfigExporterModalProps) {
   const [tab, setTab] = useState<ConfigRuntime>("torchao");
+  const [fileIndex, setFileIndex] = useState(0);
   const [copied, setCopied] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -129,20 +130,28 @@ export function ConfigExporterModal({
     [open, profile, precisionMap, target],
   );
   const active = configs.find((c) => c.runtime === tab) ?? configs[0];
+  const allFiles = useMemo(() => {
+    if (!active) return [];
+    return [
+      { filename: active.filename, language: active.language, code: active.code },
+      ...(active.companionFiles ?? []),
+    ];
+  }, [active]);
+  const selectedFile = allFiles[fileIndex] ?? allFiles[0];
   const budget = useMemo(
     () => (open ? computeBudget(profile, precisionMap, target) : null),
     [open, profile, precisionMap, target],
   );
 
   const highlighted = useMemo(
-    () => (active ? highlightPython(active.code) : ""),
-    [active],
+    () => (selectedFile ? highlightPython(selectedFile.code) : ""),
+    [selectedFile],
   );
 
   const copy = async () => {
-    if (!active) return;
+    if (!selectedFile) return;
     try {
-      await navigator.clipboard.writeText(active.code);
+      await navigator.clipboard.writeText(selectedFile.code);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
@@ -150,15 +159,19 @@ export function ConfigExporterModal({
     }
   };
 
-  const download = () => {
-    if (!active) return;
-    const blob = new Blob([active.code], { type: "text/plain;charset=utf-8" });
+  const downloadFile = (file: { filename: string; code: string }) => {
+    const blob = new Blob([file.code], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = active.filename;
+    a.download = file.filename;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const download = () => {
+    if (!selectedFile) return;
+    for (const file of allFiles) downloadFile(file);
   };
 
   return (
@@ -199,7 +212,10 @@ export function ConfigExporterModal({
               <button
                 key={t.runtime}
                 type="button"
-                onClick={() => setTab(t.runtime)}
+                onClick={() => {
+                  setTab(t.runtime);
+                  setFileIndex(0);
+                }}
                 className={`rounded-md border px-3 py-1 font-mono text-[11px] font-medium transition-colors ${
                   tab === t.runtime
                     ? "border-[#3fd8f0]/45 bg-[#3fd8f0]/10 text-[#3fd8f0]"
@@ -212,6 +228,25 @@ export function ConfigExporterModal({
             ))}
           </div>
 
+          {allFiles.length > 1 && (
+            <div className="flex items-center gap-1.5 border-b border-[#19233c] bg-[#080d1a] px-5 py-1.5">
+              {allFiles.map((f, idx) => (
+                <button
+                  key={f.filename}
+                  type="button"
+                  onClick={() => setFileIndex(idx)}
+                  className={`rounded border px-2.5 py-0.5 font-mono text-[10.5px] transition-colors ${
+                    idx === (fileIndex < allFiles.length ? fileIndex : 0)
+                      ? "border-[#3ee6a8]/45 bg-[#09211c] text-[#3ee6a8]"
+                      : "border-[#1d2842] text-[#8ea0c2] hover:text-[#f2f5fc]"
+                  }`}
+                >
+                  {f.filename}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="min-h-0 flex-1 overflow-auto bg-[#05070e]">
             <pre className="p-5 font-mono text-[11.5px] leading-relaxed text-[#dbe4f7]">
               <code
@@ -223,7 +258,7 @@ export function ConfigExporterModal({
 
           <div className="flex items-center gap-2 border-t border-[#19233c] bg-[#0b101e] px-5 py-3">
             <span className="mr-auto font-mono text-[10px] text-[#8ea0c2]">
-              {active.filename}
+              {selectedFile?.filename}
             </span>
             <button
               type="button"
@@ -243,7 +278,7 @@ export function ConfigExporterModal({
               className="flex items-center gap-1.5 rounded-lg border border-[#243252] bg-[#070b15] px-3.5 py-1.5 font-mono text-[11px] font-medium text-[#dbe4f7] transition-colors hover:border-[#3fd8f0]/60"
             >
               <Download className="size-3.5" aria-hidden />
-              Download
+              {allFiles.length > 1 ? "Download All" : "Download"}
             </button>
           </div>
         </div>

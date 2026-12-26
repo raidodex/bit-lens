@@ -66,7 +66,7 @@ export function LayerPrecisionTable({
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const enriched = profile.layers.map((layer) => {
-      const mode = precisionMap[layer.index] ?? "INT8";
+      const mode = precisionMap[layer.index] ?? "W8A8";
       return {
         layer,
         mode,
@@ -168,8 +168,8 @@ export function LayerPrecisionTable({
       </div>
 
       <div className="overflow-x-auto bg-[#060913]">
-        <div className="min-w-[740px]">
-          <div className="grid grid-cols-[28px_minmax(180px,1.5fr)_90px_70px_64px_56px_80px_76px_76px_196px] items-center border-b border-[#19233c] bg-[#0a0f1d] px-3 font-mono text-[10px] font-semibold uppercase tracking-wide text-[#8ea0c2]">
+        <div className="min-w-[820px]">
+          <div className="grid grid-cols-[28px_minmax(180px,1.5fr)_90px_70px_64px_56px_80px_76px_76px_264px] items-center border-b border-[#19233c] bg-[#0a0f1d] px-3 font-mono text-[10px] font-semibold uppercase tracking-wide text-[#8ea0c2]">
             {COLUMNS.map((col) => (
               <button
                 key={col.key}
@@ -204,7 +204,7 @@ export function LayerPrecisionTable({
                     key={layer.index}
                     role="row"
                     aria-selected={selected}
-                    className={`grid cursor-pointer grid-cols-[28px_minmax(180px,1.5fr)_90px_70px_64px_56px_80px_76px_76px_196px] items-center border-b border-[#141d33]/70 px-3 font-mono text-[11px] tabular-nums transition-colors ${
+                    className={`grid cursor-pointer grid-cols-[28px_minmax(180px,1.5fr)_90px_70px_64px_56px_80px_76px_76px_264px] items-center border-b border-[#141d33]/70 px-3 font-mono text-[11px] tabular-nums transition-colors ${
                       selected
                         ? "bg-[#0e1b33]"
                         : rowIndex % 2 === 0

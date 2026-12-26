@@ -6,8 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "bitlens"
 version = "1.0.0"
 description = "Chrome DevTools for neural network quantization: per-layer weight and activation profiling, SQNR simulation, outlier radar, Flash and Peak SRAM planning for MCUs and edge devices."
-readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Raido Dex", email = "raido.dex@gmail.com" }]
 keywords = [
@@ -28,7 +27,6 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -38,14 +36,26 @@ classifiers = [
 dependencies = [
     "numpy>=1.24",
     "torch>=2.0",
-    "onnx>=1.14",
+    "onnx>=1.21.0",
     "rich>=13.0",
     "typer>=0.9",
 ]
 
+[project.readme]
+content-type = "text/markdown"
+text = """
+# BitLens
+
+Chrome DevTools for neural network quantization: per-layer weight and activation profiling, SQNR simulation (`FP32`, `FP16`, `W8A8`, `W4A8`, `W4A4`), outlier radar, Flash and Peak SRAM planning for MCUs and edge devices, and production export configs for `torchao`, `onnxruntime`, and `TFLite Micro`.
+
+Package version (`1.0.0`) and `.bitlens.json` profile schema version (`1.1.0`) are versioned independently; see the authoritative project documentation in the repository root README:
+https://github.com/raidodex/bit-lens#readme
+"""
+
 [project.optional-dependencies]
-test = ["pytest>=7.0"]
-dev = ["pytest>=7.0", "ruff>=0.4"]
+test = ["pytest>=7.0", "onnx>=1.21.0", "onnxruntime>=1.18.0"]
+ort = ["onnxruntime>=1.18.0"]
+dev = ["pytest>=7.0", "ruff>=0.4", "onnx>=1.21.0", "onnxruntime>=1.18.0"]
 
 [project.urls]
 Homepage = "https://github.com/raidodex/bit-lens"

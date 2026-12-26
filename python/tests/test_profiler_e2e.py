@@ -99,55 +99,50 @@ class TestProfilerEndToEnd:
         assert norm_layer.activation_dist.num_elements == 32
         assert norm_layer.activation_dist.shape == [32]
 
-    def test_all_four_precisions_present(self, toy_profile) -> None:
+    def test_all_precisions_present(self, toy_profile) -> None:
         for layer in toy_profile.layers:
             metrics = layer.metrics_by_precision
-            assert set(metrics.keys()) == {"FP32", "FP16", "INT8", "INT4"}
+            assert set(metrics.keys()) == {"FP32", "FP16", "W8A8", "W4A8", "W4A4"}
             assert metrics["FP32"].weight_sqnr_db == 80.0
             assert metrics["FP16"].weight_sqnr_db > 40.0
             # Monotone degradation on stochastic weights.
-            assert metrics["INT8"].weight_sqnr_db >= metrics["INT4"].weight_sqnr_db
+            assert metrics["W8A8"].weight_sqnr_db >= metrics["W4A8"].weight_sqnr_db
+            assert metrics["W4A8"].weight_sqnr_db == pytest.approx(metrics["W4A4"].weight_sqnr_db)
+            assert metrics["W4A8"].activation_sqnr_db == pytest.approx(metrics["W8A8"].activation_sqnr_db)
         conv = next(l for l in toy_profile.layers if l.module_type == "Conv2d")
         assert (
-            conv.metrics_by_precision["INT8"].weight_sqnr_db
-            > conv.metrics_by_precision["INT4"].weight_sqnr_db
+            conv.metrics_by_precision["W8A8"].weight_sqnr_db
+            > conv.metrics_by_precision["W4A8"].weight_sqnr_db
         )
 
     def test_layernorm_gamma_quantizes_per_tensor(self, toy_profile) -> None:
         norm_layer = next(l for l in toy_profile.layers if l.name == "norm")
-        # The gamma histogram is a real distribution (std ~0.08), not a
-        # delta spike at 1.0, and per-tensor symmetric quantization shows
-        # honest degradation: INT4 is rough, INT8 stays serviceable.
         assert 0.04 < norm_layer.weight_dist.std < 0.2
         assert norm_layer.weight_dist.min < 1.0 < norm_layer.weight_dist.max
-        assert norm_layer.metrics_by_precision["INT4"].weight_sqnr_db < 20.0
-        assert norm_layer.metrics_by_precision["INT8"].weight_sqnr_db > 20.0
+        assert norm_layer.metrics_by_precision["W4A4"].weight_sqnr_db < 20.0
+        assert norm_layer.metrics_by_precision["W8A8"].weight_sqnr_db > 20.0
 
     def test_layernorm_flash_monotone(self, toy_profile) -> None:
         norm_layer = next(l for l in toy_profile.layers if l.name == "norm")
         metrics = norm_layer.metrics_by_precision
-        # 32-element gamma: INT8 = 32 + 4 = 36 B, INT4 = 16 + 4 = 20 B,
-        # both below FP16 (64 B) and FP32 (128 B).
-        assert metrics["INT8"].flash_bytes == 36
-        assert metrics["INT4"].flash_bytes == 20
-        assert metrics["INT8"].flash_bytes < metrics["FP16"].flash_bytes
+        assert metrics["W8A8"].flash_bytes == 36
+        assert metrics["W4A8"].flash_bytes == 20
+        assert metrics["W4A4"].flash_bytes == 20
+        assert metrics["W8A8"].flash_bytes < metrics["FP16"].flash_bytes
         assert metrics["FP16"].flash_bytes < metrics["FP32"].flash_bytes
 
     def test_flash_formula_matches_schema(self, toy_profile) -> None:
         for layer in toy_profile.layers:
             c_out = layer.weight_dist.shape[0]
             ndim = len(layer.weight_dist.shape)
-            for mode in ("FP32", "FP16", "INT8", "INT4"):
+            for mode in ("FP32", "FP16", "W8A8", "W4A8", "W4A4"):
                 expected = weight_flash_bytes(layer.param_count, mode, c_out, weight_ndim=ndim)
                 assert layer.metrics_by_precision[mode].flash_bytes == expected
 
     def test_sram_formula_matches_schema(self, toy_profile) -> None:
         for layer in toy_profile.layers:
-            # Total activation elements are recoverable exactly from the INT8
-            # working set (ceil(N * 8 / 8) == N for integer N).
-            total_elements = layer.metrics_by_precision["INT8"].working_sram_bytes
-            for mode in ("FP32", "FP16", "INT8", "INT4"):
-                bits = {"FP32": 32, "FP16": 16, "INT8": 8, "INT4": 4}[mode]
+            total_elements = layer.metrics_by_precision["W8A8"].working_sram_bytes
+            for mode in ("FP32", "FP16", "W8A8", "W4A8", "W4A4"):
                 expected = working_sram_bytes(0, total_elements, mode)
                 assert layer.metrics_by_precision[mode].working_sram_bytes == expected
 
@@ -158,22 +153,20 @@ class TestProfilerEndToEnd:
         assert toy_profile.total_flops == sum(l.flops for l in toy_profile.layers)
         assert toy_profile.input_shape == [1, 3, 64, 64]
         assert toy_profile.default_hardware_target == "stm32h7-1mb"
-        assert toy_profile.schema_version == "1.0.0"
+        assert toy_profile.schema_version == "1.1.0"
 
     def test_outlier_flag_propagates(self, toy_profile) -> None:
-        # ReLU activations on gaussian-ish input are well behaved here, but the
-        # flag machinery must still produce a boolean for every layer.
         assert all(isinstance(l.is_outlier_sensitive, bool) for l in toy_profile.layers)
         assert all(l.recommendation_note for l in toy_profile.layers)
 
     def test_json_round_trip(self, toy_profile, tmp_path: Path) -> None:
         text = profile_to_json_string(toy_profile)
         data = json.loads(text)
-        assert data["schemaVersion"] == "1.0.0"
+        assert data["schemaVersion"] == "1.1.0"
         assert len(data["layers"]) == 4
         layer = data["layers"][0]
         assert layer["name"] == "stem.0"
-        assert set(layer["metricsByPrecision"].keys()) == {"FP32", "FP16", "INT8", "INT4"}
+        assert set(layer["metricsByPrecision"].keys()) == {"FP32", "FP16", "W8A8", "W4A8", "W4A4"}
         assert "p00_1" in layer["weightDist"]
         assert "p00_1" in layer["activationDist"]
 
@@ -181,7 +174,7 @@ class TestProfilerEndToEnd:
         bitlens_profile(ToyConvNet(), torch.randn(1, 3, 64, 64), export=str(out))
         reloaded = json.loads(out.read_text())
         assert reloaded["modelName"] == "ToyConvNet"
-        assert reloaded["schemaVersion"] == "1.0.0"
+        assert reloaded["schemaVersion"] == "1.1.0"
 
     def test_gradients_untouched(self) -> None:
         model = ToyConvNet()
@@ -207,7 +200,7 @@ class TestProfilerEndToEnd:
     def test_recommendation_never_contradicts_outlier_flag(self, toy_profile) -> None:
         for layer in toy_profile.layers:
             if layer.is_outlier_sensitive:
-                assert layer.recommended_precision in ("INT8", "FP16")
+                assert layer.recommended_precision in ("W8A8", "FP16")
                 assert layer.recommendation_note != (
                     "Safe for INT4 Weights + INT8 Activations (W4A8)"
                 )
@@ -240,11 +233,11 @@ class TestCalibrationBatchDecoupling:
         # SRAM must be normalized by 1 / B: identical to the B = 1 profile.
         for b16, b1 in zip(batch_profile.layers, toy_profile.layers):
             assert (
-                b16.metrics_by_precision["INT8"].working_sram_bytes
-                == b1.metrics_by_precision["INT8"].working_sram_bytes
+                b16.metrics_by_precision["W8A8"].working_sram_bytes
+                == b1.metrics_by_precision["W8A8"].working_sram_bytes
             )
         stem0 = batch_profile.layers[0]
-        assert stem0.metrics_by_precision["INT8"].working_sram_bytes == 3 * 64 * 64 + 16 * 32 * 32
+        assert stem0.metrics_by_precision["W8A8"].working_sram_bytes == 3 * 64 * 64 + 16 * 32 * 32
 
     def test_flops_and_input_shape_are_single_inference(self, batch_profile, toy_profile) -> None:
         assert batch_profile.total_flops == toy_profile.total_flops
@@ -277,9 +270,9 @@ class TestHtmlBundler:
         out = tmp_path / "report.html"
         write_standalone_html(toy_profile, out, target_id="stm32h7-1mb")
         html = out.read_text()
-        # Segmented FP32 | FP16 | INT8 | INT4 pill bar in the inspector.
+        # Segmented FP32 | FP16 | W8A8 | W4A8 | W4A4 pill bar in the inspector.
         assert 'id="mode-pills"' in html
-        for mode in ("FP32", "FP16", "INT8", "INT4"):
+        for mode in ("FP32", "FP16", "W8A8", "W4A8", "W4A4"):
             assert f'data-mode="{mode}"' in html
         # INT8 grids stride every 4th of 256 codes; INT4 keeps all 16.
         assert "1:4 stride shown" in html
@@ -311,7 +304,7 @@ class TestHtmlBundler:
         )
         html = bundle_standalone_html(doc)
         assert "</script>x" not in html
-        assert "<\\/script>x" in html
+        assert "\\u003c/script\\u003ex" in html
 
 
 class TestConfigExport:
@@ -328,11 +321,17 @@ class TestConfigExport:
         assert "QuantFormat.QDQ" in text
         assert "per_channel=True" in text
 
-    def test_tflitemicro_config_structure(self, toy_profile) -> None:
-        text = export_config(toy_profile, runtime="tflitemicro")
-        assert "BITLENS_TENSOR_ARENA_SIZE" in text
+    def test_tflitemicro_config_structure(self, toy_profile, tmp_path: Path) -> None:
+        from bitlens.config_export import generate_tflitemicro_header
+
+        out_py = tmp_path / "tflm_export.py"
+        text = export_config(toy_profile, runtime="tflitemicro", output=out_py)
+        assert "BITLENS_TENSOR_ARENA_BYTES" in text
         assert "representative_dataset" in text
         assert "tf.lite.TFLiteConverter" in text
+        header = generate_tflitemicro_header(toy_profile)
+        assert "BITLENS_TENSOR_ARENA_SIZE" in header
+        assert (tmp_path / "tflm_export_arena.h").read_text(encoding="utf-8") == header
 
     def test_plan_overrides(self, toy_profile) -> None:
         plan = recommended_plan(toy_profile)
@@ -362,7 +361,7 @@ class TestConfigExport:
         assert norm.weight_dist.p00_1 == pytest.approx(
             next(l for l in toy_profile.layers if l.name == "norm").weight_dist.p00_1
         )
-        assert norm.metrics_by_precision["INT8"].flash_bytes == 36
+        assert norm.metrics_by_precision["W8A8"].flash_bytes == 36
         text = export_config(reloaded, runtime="torchao")
         assert "stem.0" in text
 
@@ -400,11 +399,12 @@ class TestTorchaoPlanEndToEnd:
     ) -> None:
         torchao = pytest.importorskip("torchao", reason="torchao not installed")
         plan = recommended_plan(toy_profile)
-        assert plan["head"] in ("INT4", "INT8"), (
+        assert plan["head"] in ("W8A8", "W4A8", "W4A4"), (
             "the classifier must land in a quantize_-eligible bucket for "
             "this end-to-end run to exercise the torchao path"
         )
         text = export_config(toy_profile, runtime="torchao", plan=plan)
+        assert "INCLUDE_BATCHNORM = False" in text
         self._assert_module_dispatch(text)
 
         calls = []
@@ -425,13 +425,14 @@ class TestTorchaoPlanEndToEnd:
         assert apply_plan(model) is model
 
         # Every module handed to torchao is the one nn.Linear (head); the
-        # two Conv2d layers and the LayerNorm never reach quantize_.
+        # Conv2d, unprofiled BatchNorm2d, and LayerNorm layers stay FP32.
         assert [t for t, _ in calls] == ["Linear"]
         assert all(
             cfg in ("Int8DynamicActivationInt8WeightConfig", "IntxWeightOnlyConfig")
             for _, cfg in calls
         )
         assert model.stem[0].weight.dtype == torch.float32
+        assert model.stem[1].weight.dtype == torch.float32
         assert model.norm.weight.dtype == torch.float32
 
         with torch.no_grad():
@@ -439,14 +440,16 @@ class TestTorchaoPlanEndToEnd:
         assert after.shape == before.shape
         assert bool(torch.isfinite(after).all())
         # W4 on the classifier costs real accuracy but keeps the model sane.
-        tolerance = 0.25 if plan["head"] == "INT4" else 0.05
+        tolerance = 0.25 if plan["head"] in ("W4A8", "W4A4") else 0.05
         rel_err = ((after - before).norm() / before.norm()).item()
         assert rel_err < tolerance, f"relative logit error {rel_err:.4f}"
 
     def test_default_int8_plan_never_raises_keyerror(self, toy_profile) -> None:
-        # No plan: every layer (the LayerNorm included) lands in INT8_LAYERS.
+        # No plan: every profiled layer (the LayerNorm included) lands in W8A8_LAYERS;
+        # unprofiled BatchNorm layers are intentionally excluded.
         pytest.importorskip("torchao", reason="torchao not installed")
         text = export_config(toy_profile, runtime="torchao")
+        assert "INCLUDE_BATCHNORM = False" in text
         self._assert_module_dispatch(text)
         apply_plan = self._compile_plan(text)
 
@@ -456,9 +459,8 @@ class TestTorchaoPlanEndToEnd:
         with torch.no_grad():
             before = model(x).clone()
         assert apply_plan(model) is model
-        # The LayerNorm in INT8_LAYERS keeps FP32 weights instead of
-        # KeyError-ing; the classifier was quantized with dynamic W8A8.
         assert model.norm.weight.dtype == torch.float32
+        assert model.stem[1].weight.dtype == torch.float32
         assert model.stem[3].weight.dtype == torch.float32
         with torch.no_grad():
             after = model(x)
@@ -474,9 +476,75 @@ class TestTorchaoPlanEndToEnd:
         model = ToyConvNet()
         apply_plan(model)
         assert model.stem[0].weight.dtype == torch.float16
+        assert model.stem[1].weight.dtype == torch.float32
         assert model.stem[3].weight.dtype == torch.float16
         assert model.norm.weight.dtype == torch.float16
         assert model.head.weight.dtype == torch.float32
+        with torch.no_grad():
+            out = model(torch.randn(2, 3, 64, 64))
+        assert out.dtype == torch.float32 and bool(torch.isfinite(out).all())
+
+    def test_explicit_batchnorm_inclusion_and_strict_missing_detection(self) -> None:
+        pytest.importorskip("torchao", reason="torchao not installed")
+        torch.manual_seed(9)
+        model = ToyConvNet().eval()
+        sample = torch.randn(4, 3, 64, 64)
+        prof_with_bn = bitlens_profile(model, sample, include_batchnorm=True)
+        text = export_config(prof_with_bn, runtime="torchao")
+        assert "INCLUDE_BATCHNORM = True" in text
+        apply_plan = self._compile_plan(text)
+
+        fresh = ToyConvNet().eval()
+        assert apply_plan(fresh) is fresh
+        assert fresh.stem[1].weight.dtype == torch.float32
+        with torch.no_grad():
+            out = fresh(sample)
+        assert bool(torch.isfinite(out).all())
+
+        # Genuine missing entry when BatchNorm is explicitly profiled must fail loudly.
+        broken_script = text.replace("'stem.1',", "").replace("'stem.1'", "")
+        broken_apply = self._compile_plan(broken_script)
+        with pytest.raises(RuntimeError, match="Plan did not cover layers: .*stem\\.1"):
+            broken_apply(ToyConvNet().eval())
+
+    def test_no_batchnorm_and_unsupported_modules_and_missing_core_detection(self) -> None:
+        pytest.importorskip("torchao", reason="torchao not installed")
+
+        class MixedNoBnNet(torch.nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.conv = torch.nn.Conv2d(3, 8, 3, padding=1)
+                self.act = torch.nn.ReLU()  # unsupported/unprofiled layer
+                self.pool = torch.nn.AdaptiveAvgPool2d(1)
+                self.drop = torch.nn.Dropout(0.1)
+                self.fc = torch.nn.Linear(8, 4)
+
+            def forward(self, x):
+                x = self.act(self.conv(x))
+                x = self.pool(x).flatten(1)
+                return self.fc(self.drop(x))
+
+        torch.manual_seed(4)
+        m = MixedNoBnNet().eval()
+        x = torch.randn(2, 3, 16, 16)
+        prof = bitlens_profile(m, x)
+        plan = {"conv": "FP16", "fc": "W4A8"}
+        text = export_config(prof, runtime="torchao", plan=plan)
+        assert "INCLUDE_BATCHNORM = False" in text
+        apply_plan = self._compile_plan(text)
+        applied = apply_plan(MixedNoBnNet().eval())
+        assert applied.conv.weight.dtype == torch.float16
+        with torch.no_grad():
+            out = applied(x)
+        assert out.shape == (2, 4) and bool(torch.isfinite(out).all())
+
+        # Genuine missing core module entry must still raise RuntimeError.
+        prof_incomplete = bitlens_profile(MixedNoBnNet().eval(), x)
+        prof_incomplete.layers = [l for l in prof_incomplete.layers if l.name != "conv"]
+        incomplete_text = export_config(prof_incomplete, runtime="torchao")
+        incomplete_apply = self._compile_plan(incomplete_text)
+        with pytest.raises(RuntimeError, match="Plan did not cover layers: \\['conv'\\]"):
+            incomplete_apply(MixedNoBnNet().eval())
 
 
 class TestDemoOutlierShowcase:
@@ -502,8 +570,8 @@ class TestDemoOutlierShowcase:
         # Genuine systematic outlier channel, not a zero-inflation artifact.
         assert head["activationDist"]["outlierRatio"] > 25.0
         assert head["activationDist"]["kurtosis"] > 18.0
-        # Outlier-sensitive layers are never sent to INT4.
-        assert head["recommendedPrecision"] == "INT8"
+        # Outlier-sensitive layers are never sent to W4A8/W4A4.
+        assert head["recommendedPrecision"] == "W8A8"
         assert head["recommendationNote"].startswith("Outlier-Sensitive Activations")
 
         notes = {l["recommendationNote"] for l in doc["layers"]}

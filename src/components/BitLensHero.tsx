@@ -18,8 +18,9 @@ interface BitLensHeroProps {
 const MODES: { mode: PrecisionMode; color: string; desc: string }[] = [
   { mode: "FP32", color: "#94a3b8", desc: "Full 32-bit baseline" },
   { mode: "FP16", color: "#3fd8f0", desc: "Half-precision float" },
-  { mode: "INT8", color: "#3ee6a8", desc: "256 symmetric/asym levels" },
-  { mode: "INT4", color: "#ff9e2c", desc: "16 coarse levels" },
+  { mode: "W8A8", color: "#3ee6a8", desc: "8-bit weights & activations" },
+  { mode: "W4A8", color: "#c4b5fd", desc: "4-bit weights, 8-bit activations" },
+  { mode: "W4A4", color: "#ff9e2c", desc: "4-bit weights & activations" },
 ];
 
 export function BitLensHero({
@@ -29,7 +30,7 @@ export function BitLensHero({
   onSelectModel,
   onTriggerLoadFile,
 }: BitLensHeroProps) {
-  const [lensMode, setLensMode] = useState<PrecisionMode>("INT8");
+  const [lensMode, setLensMode] = useState<PrecisionMode>("W8A8");
   const [paused, setPaused] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -85,10 +86,10 @@ export function BitLensHero({
         ctx.stroke();
       }
 
-      // Highlight outlier clipping tail at edges when INT8/INT4
+      // Highlight outlier clipping tail at edges when integer quantized
       const scanX = pad.l + plotW * phase;
       const outlierThreshold = 0.78;
-      if (lensMode === "INT8" || lensMode === "INT4") {
+      if (lensMode === "W8A8" || lensMode === "W4A8" || lensMode === "W4A4") {
         const xClip = pad.l + plotW * outlierThreshold;
         ctx.fillStyle = "rgba(251, 113, 133, 0.08)";
         ctx.fillRect(xClip, pad.t, pad.l + plotW - xClip, plotH);
@@ -110,13 +111,25 @@ export function BitLensHero({
       };
 
       const levels =
-        lensMode === "FP32" ? 4096 : lensMode === "FP16" ? 128 : lensMode === "INT8" ? 28 : 8;
+        lensMode === "FP32"
+          ? 4096
+          : lensMode === "FP16"
+            ? 128
+            : lensMode === "W8A8"
+              ? 28
+              : lensMode === "W4A8"
+                ? 18
+                : 8;
       const modeColor = MODES.find((m) => m.mode === lensMode)?.color ?? "#3fd8f0";
 
       // Draw quantization levels horizontally inside the quantized region (right of scanX)
-      if (lensMode === "INT8" || lensMode === "INT4") {
+      if (lensMode === "W8A8" || lensMode === "W4A8" || lensMode === "W4A4") {
         ctx.strokeStyle =
-          lensMode === "INT4" ? "rgba(255, 158, 44, 0.16)" : "rgba(62, 230, 168, 0.10)";
+          lensMode === "W4A4"
+            ? "rgba(255, 158, 44, 0.16)"
+            : lensMode === "W4A8"
+              ? "rgba(196, 181, 253, 0.14)"
+              : "rgba(62, 230, 168, 0.10)";
         for (let lv = 1; lv < levels; lv++) {
           const y = pad.t + plotH * (1 - lv / levels);
           ctx.beginPath();
@@ -231,7 +244,7 @@ export function BitLensHero({
       ctx.textAlign = "right";
       ctx.fillText(`${lensMode} QUANTIZED GRID`, pad.l + plotW - 4, pad.t - 10);
 
-      if (lensMode === "INT8" || lensMode === "INT4") {
+      if (lensMode === "W8A8" || lensMode === "W4A8" || lensMode === "W4A4") {
         ctx.fillStyle = "#fb7185";
         ctx.textAlign = "right";
         ctx.fillText("OUTLIER SPIKE (p99.9+)", pad.l + plotW - 4, h - 12);

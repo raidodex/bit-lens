@@ -28,10 +28,10 @@ function stepInflation(layer: LayerProfile): number {
 
 function diagnostic(layer: LayerProfile): string {
   const omega = layer.activationDist.outlierRatio;
-  const actInt8 = layer.metricsByPrecision.INT8.activationSqnrDb;
+  const actInt8 = layer.metricsByPrecision.W8A8.activationSqnrDb;
   const stretch = stepInflation(layer);
   if (omega > 20 && actInt8 < 22) {
-    return `Activation outlier ratio Omega = ${omega.toFixed(1)}x drops INT8 SQNR to ${fmtDb(
+    return `Activation outlier ratio Omega = ${omega.toFixed(1)}x drops W8A8 activation SQNR to ${fmtDb(
       actInt8,
     )}. Asymmetric per-tensor steps stretch ${stretch.toFixed(
       1,
@@ -42,16 +42,16 @@ function diagnostic(layer: LayerProfile): string {
       1,
     )} with Omega = ${omega.toFixed(1)}x: sparse bursts dominate the tail. Per-channel or per-token dynamic activation quantization absorbs this cheaply.`;
   }
-  const weightInt4 = layer.metricsByPrecision.INT4.weightSqnrDb;
+  const weightInt4 = layer.metricsByPrecision.W4A8.weightSqnrDb;
   if (weightInt4 < 14) {
-    return `Weight tails collapse INT4 SQNR to ${fmtDb(
+    return `Weight tails collapse 4-bit weight SQNR to ${fmtDb(
       weightInt4,
-    )}; keep weights in INT8 or FP16 and re-run the calibration pass after weight clipping.`;
+    )}; keep weights in W8A8 or FP16 and re-run the calibration pass after weight clipping.`;
   }
   return `Flagged sensitive (Omega = ${omega.toFixed(
     1,
   )}x). Standard W8A8 per-channel quantization holds ${fmtDb(
-    layer.metricsByPrecision.INT8.combinedSqnrDb,
+    layer.metricsByPrecision.W8A8.combinedSqnrDb,
   )} on this layer.`;
 }
 
@@ -63,7 +63,7 @@ export function OutlierRadarPanel({
 }: OutlierRadarPanelProps) {
   const fragile = useMemo(() => {
     const scored = profile.layers.map((layer) => {
-      const actInt8 = layer.metricsByPrecision.INT8.combinedSqnrDb;
+      const actInt8 = layer.metricsByPrecision.W8A8.combinedSqnrDb;
       const score = (layer.isOutlierSensitive ? 1000 : 0) + (80 - actInt8);
       return { layer, score };
     });
@@ -97,8 +97,8 @@ export function OutlierRadarPanel({
         {fragile.map((layer) => {
           const omega = layer.activationDist.outlierRatio;
           const kurt = layer.activationDist.kurtosis;
-          const int8 = layer.metricsByPrecision.INT8.combinedSqnrDb;
-          const int4 = layer.metricsByPrecision.INT4.combinedSqnrDb;
+          const int8 = layer.metricsByPrecision.W8A8.combinedSqnrDb;
+          const int4 = layer.metricsByPrecision.W4A8.combinedSqnrDb;
           const selected = layer.index === selectedLayerIndex;
           return (
             <div
@@ -136,10 +136,10 @@ export function OutlierRadarPanel({
                     kurt {kurt.toFixed(1)}
                   </span>
                   <span className="rounded bg-[#11172a] px-1.5 py-0.5 text-[#dbe4f7]">
-                    i8 {int8.toFixed(1)} dB
+                    w8a8 {int8.toFixed(1)} dB
                   </span>
                   <span className="rounded bg-[#11172a] px-1.5 py-0.5 text-[#9fb0ce]">
-                    i4 {int4.toFixed(1)} dB
+                    w4a8 {int4.toFixed(1)} dB
                   </span>
                 </div>
               </button>
@@ -157,11 +157,11 @@ export function OutlierRadarPanel({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onPinPrecision(layer.index, "INT8")}
+                  onClick={() => onPinPrecision(layer.index, "W8A8")}
                   className="flex items-center gap-1 rounded-md border border-[#3ee6a8]/40 bg-[#081f1a] px-2 py-0.5 font-mono text-[9.5px] font-medium text-[#3ee6a8] transition-colors hover:border-[#3ee6a8]"
                 >
                   <Pin className="size-2.5" aria-hidden />
-                  Pin INT8
+                  Pin W8A8
                 </button>
               </div>
             </div>

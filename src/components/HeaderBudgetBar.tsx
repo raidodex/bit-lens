@@ -185,11 +185,21 @@ export function HeaderBudgetBar({
                     type="button"
                     className="block w-full px-3 py-2 text-left font-mono text-[11px] text-[#dbe4f7] hover:bg-[#141d35]"
                     onClick={() => {
-                      onReset("INT8");
+                      onReset("W8A8");
                       setResetOpen(false);
                     }}
                   >
-                    All layers INT8
+                    All layers W8A8
+                  </button>
+                  <button
+                    type="button"
+                    className="block w-full px-3 py-2 text-left font-mono text-[11px] text-[#dbe4f7] hover:bg-[#141d35]"
+                    onClick={() => {
+                      onReset("W4A8");
+                      setResetOpen(false);
+                    }}
+                  >
+                    All layers W4A8
                   </button>
                   <button
                     type="button"

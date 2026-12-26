@@ -17,17 +17,18 @@ configs from the same profile, so Python and web exports always agree.
 
 from __future__ import annotations
 
+import math
+import re
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
+from .memory_planner import normalize_precision
 from .schema import PRECISION_MODES, BitLensProfile
 
 SUPPORTED_RUNTIMES = ("torchao", "onnxruntime", "tflitemicro")
 
-# Every module type the BitLens profiler tracks. Rendered into the exported
-# torchao script so any profiled layer name resolves inside ``targets``
-# (Conv and LayerNorm layers included) instead of raising ``KeyError``.
-_TORCHAO_MODULE_TYPES = (
+# Core module types always tracked by ``bitlens.profile()``.
+_TORCHAO_CORE_TYPES = (
     "Conv1d",
     "Conv2d",
     "Conv3d",
@@ -36,12 +37,73 @@ _TORCHAO_MODULE_TYPES = (
     "ConvTranspose3d",
     "Linear",
     "LayerNorm",
+    "GroupNorm",
+)
+# BatchNorm layers are only profiled when ``include_batchnorm=True``.
+_TORCHAO_BATCHNORM_TYPES = (
+    "BatchNorm1d",
+    "BatchNorm2d",
+    "BatchNorm3d",
+)
+_TORCHAO_MODULE_TYPES = _TORCHAO_CORE_TYPES + _TORCHAO_BATCHNORM_TYPES
+
+_TORCHAO_CORE_TYPES_SRC = ",\n".join(
+    f"            {name!r}" for name in _TORCHAO_CORE_TYPES
+)
+_TORCHAO_BATCHNORM_TYPES_SRC = ",\n".join(
+    f"            {name!r}" for name in _TORCHAO_BATCHNORM_TYPES
 )
 
-# The same tuple as Python source, indented for the generated script body.
-_TORCHAO_MODULE_TYPES_SRC = ",\n".join(
-    f"            {name!r}" for name in _TORCHAO_MODULE_TYPES
-)
+
+def _safe_filename_stem(name: str) -> str:
+    stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip().lower()).strip("_")
+    return stem or "model"
+
+
+def _safe_comment(text: str) -> str:
+    return (
+        text.replace("\\", "\\\\")
+        .replace('"""', '\\"\\"\\"')
+        .replace("'''", "\\'\\'\\'")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("*/", "* /")
+    )
+
+
+def _layer_flash_sram(layer, canonical_mode: str) -> Tuple[int, int]:
+    metrics = layer.metrics_by_precision
+    if canonical_mode in metrics:
+        m = metrics[canonical_mode]
+        return int(m.flash_bytes), int(m.working_sram_bytes)
+    if canonical_mode == "W8A8" and "INT8" in metrics:
+        m = metrics["INT8"]
+        return int(m.flash_bytes), int(m.working_sram_bytes)
+    if canonical_mode == "W4A4" and "INT4" in metrics:
+        m = metrics["INT4"]
+        return int(m.flash_bytes), int(m.working_sram_bytes)
+    if canonical_mode == "W4A8":
+        flash = int(metrics["INT4"].flash_bytes) if "INT4" in metrics else 0
+        sram = int(metrics["INT8"].working_sram_bytes) if "INT8" in metrics else 0
+        if flash > 0 or sram > 0:
+            return flash, sram
+    raise ValueError(f"Missing metrics for precision mode {canonical_mode!r} on layer {layer.name!r}")
+
+
+def _resolve_plan(
+    profile: BitLensProfile,
+    plan: Optional[Dict[str, str]],
+    default_precision: str,
+) -> List[Tuple[object, str]]:
+    default_norm = normalize_precision(default_precision)
+    resolved: List[Tuple[object, str]] = []
+    if plan:
+        for layer_name, mode in plan.items():
+            normalize_precision(mode)
+    for layer in profile.layers:
+        raw_mode = (plan or {}).get(layer.name, default_norm)
+        resolved.append((layer, normalize_precision(raw_mode)))
+    return resolved
 
 
 def _plan_buckets(
@@ -49,13 +111,23 @@ def _plan_buckets(
     plan: Optional[Dict[str, str]],
     default_precision: str,
 ) -> Dict[str, List[str]]:
-    """Group layer names by assigned precision mode."""
-    buckets: Dict[str, List[str]] = {mode: [] for mode in PRECISION_MODES}
-    for layer in profile.layers:
-        mode = (plan or {}).get(layer.name, default_precision)
-        if mode not in buckets:
-            mode = default_precision
+    """Group layer names by assigned canonical and legacy-compatible precision keys."""
+    resolved = _resolve_plan(profile, plan, default_precision)
+    buckets: Dict[str, List[str]] = {
+        "FP32": [],
+        "FP16": [],
+        "W8A8": [],
+        "W4A8": [],
+        "W4A4": [],
+        "INT8": [],
+        "INT4": [],
+    }
+    for layer, mode in resolved:
         buckets[mode].append(layer.name)
+        if mode == "W8A8":
+            buckets["INT8"].append(layer.name)
+        elif mode in ("W4A8", "W4A4"):
+            buckets["INT4"].append(layer.name)
     return buckets
 
 
@@ -69,36 +141,56 @@ def _py_list(names: List[str], indent: str = "    ") -> str:
     return "[\n" + body + ",\n" + indent + "]"
 
 
-def _arena_size_bytes(profile: BitLensProfile, mode: str) -> int:
-    """Peak working SRAM across layers at one uniform activation precision."""
+def _arena_size_bytes(
+    profile: BitLensProfile,
+    plan: Optional[Dict[str, str]] = None,
+    default_precision: str = "W8A8",
+) -> int:
+    """Peak working SRAM across layers under the resolved mixed-precision plan."""
+    resolved = _resolve_plan(profile, plan, default_precision)
     peak = 0
-    for layer in profile.layers:
-        metrics = layer.metrics_by_precision.get(mode)
-        if metrics is not None:
-            peak = max(peak, metrics.working_sram_bytes)
+    for layer, mode in resolved:
+        _, sram = _layer_flash_sram(layer, mode)
+        peak = max(peak, sram)
     return peak
+
+
+def _arena_aligned_bytes(peak_sram: int) -> int:
+    """1.25x conservative safety margin over peak SRAM, rounded up to whole KB (floor 4 KB)."""
+    if peak_sram <= 0:
+        return 4096
+    raw = math.ceil((peak_sram * 1.25) / 1024) * 1024
+    return max(4096, raw)
 
 
 def generate_torchao_config(
     profile: BitLensProfile,
     plan: Optional[Dict[str, str]] = None,
-    default_precision: str = "INT8",
+    default_precision: str = "W8A8",
 ) -> str:
     """PyTorch torchao mixed-precision script for the given plan."""
-    buckets = _plan_buckets(profile, plan, default_precision)
-    script_name = profile.model_name.lower().replace(" ", "_")
+    default_norm = normalize_precision(default_precision)
+    buckets = _plan_buckets(profile, plan, default_norm)
+    include_batchnorm = any(
+        layer.module_type in _TORCHAO_BATCHNORM_TYPES for layer in profile.layers
+    )
+    script_name = _safe_filename_stem(profile.model_name)
+    safe_name = _safe_comment(profile.model_name)
 
-    return f'''"""BitLens mixed-precision quantization plan for {profile.model_name}.
+    return f'''"""BitLens mixed-precision quantization plan for {safe_name}.
 
 Generated by bitlens export_config against the torchao config API
 (``quantize_`` + ``IntxWeightOnlyConfig``; recent torchao releases). Layer
-names are torch named_modules keys. INT4 uses symmetric per-output-channel
-weight-only quantization (W4A16-style deployment intent), mirroring the
-BitLens profiler's own INT4 weight simulation; INT8 uses dynamic activation
-+ weight quantization (W8A8). ``quantize_`` supports ``nn.Linear`` only, so
-Conv / LayerNorm layers pinned to INT8 / INT4 keep their FP32 weights here
-instead of raising ``KeyError``; quantize those through the ONNX Runtime /
-TFLite Micro exports, which handle convolutions natively.
+names are torch named_modules keys. W4A8 / W4A4 map to symmetric per-output-channel
+weight-only INT4 on ``nn.Linear``; W8A8 uses dynamic activation + weight INT8 on
+``nn.Linear``; FP16 layers are cast via ``.half()`` with dtype boundary hooks so
+mixed FP32/FP16 execution does not crash on Half/Float tensor mismatches.
+
+BatchNorm policy: ``bitlens.profile()`` defaults to ``include_batchnorm=False``.
+When ``INCLUDE_BATCHNORM`` is False, BatchNorm1d/2d/3d modules are intentionally
+excluded from ``targets`` so they remain FP32 without failing coverage checks.
+When ``INCLUDE_BATCHNORM`` is True, BatchNorm modules are included in ``targets``
+and must be covered by the plan.
 """
 import torch
 from torch import nn
@@ -110,23 +202,54 @@ from torchao.quantization import (
     quantize_,
 )
 
-INT8_LAYERS = {_py_list(buckets["INT8"])}
-INT4_LAYERS = {_py_list(buckets["INT4"])}
+MODEL_NAME = {profile.model_name!r}
+INCLUDE_BATCHNORM = {include_batchnorm!r}
+W8A8_LAYERS = {_py_list(buckets["W8A8"])}
+W4A8_LAYERS = {_py_list(buckets["W4A8"])}
+W4A4_LAYERS = {_py_list(buckets["W4A4"])}
+INT8_LAYERS = W8A8_LAYERS
+INT4_LAYERS = [*W4A8_LAYERS, *W4A4_LAYERS]
 FP16_LAYERS = {_py_list(buckets["FP16"])}
 FP32_LAYERS = {_py_list(buckets["FP32"])}
+
+
+def _cast_value_dtype(value, target_dtype):
+    if torch.is_tensor(value) and value.is_floating_point() and value.dtype != target_dtype:
+        return value.to(dtype=target_dtype)
+    if isinstance(value, tuple):
+        return tuple(_cast_value_dtype(v, target_dtype) for v in value)
+    if isinstance(value, list):
+        return [_cast_value_dtype(v, target_dtype) for v in value]
+    return value
+
+
+def _attach_fp16_boundary_hooks(module: nn.Module) -> None:
+    def pre_hook(_mod, inputs):
+        return _cast_value_dtype(inputs, torch.float16)
+
+    def post_hook(_mod, _inputs, output):
+        return _cast_value_dtype(output, torch.float32)
+
+    module.register_forward_pre_hook(pre_hook)
+    module.register_forward_hook(post_hook)
 
 
 def apply_bitlens_plan(model: nn.Module) -> nn.Module:
     """Apply the BitLens mixed-precision plan to a loaded model in place."""
     model = model.cpu().eval()
-    # Every module type the BitLens profiler tracks, so any profiled layer
-    # name resolves here (LayerNorm / Conv included, never a KeyError).
+    target_types = (
+{_TORCHAO_CORE_TYPES_SRC},
+    )
+    if INCLUDE_BATCHNORM:
+        target_types = target_types + (
+{_TORCHAO_BATCHNORM_TYPES_SRC},
+        )
+    # Every profiled module type resolves inside ``targets`` so unmapped
+    # core layers (or unmapped BatchNorms when INCLUDE_BATCHNORM is True) fail loudly.
     targets = {{
         name: module
         for name, module in model.named_modules()
-        if type(module).__name__ in (
-{_TORCHAO_MODULE_TYPES_SRC},
-        )
+        if type(module).__name__ in target_types
     }}
 
     # Symmetric per-output-channel weight-only INT4, the same scheme the
@@ -139,19 +262,15 @@ def apply_bitlens_plan(model: nn.Module) -> nn.Module:
 
     for name in INT8_LAYERS:
         # Int8DynamicActivationInt8WeightConfig supports nn.Linear only.
-        # Conv / LayerNorm layers pinned to INT8 keep their FP32 weights in
-        # this script; quantize those through the ONNX Runtime / TFLite Micro
-        # exports instead, which handle convolutions natively.
         if isinstance(targets[name], nn.Linear):
             quantize_(targets[name], Int8DynamicActivationInt8WeightConfig())
     for name in INT4_LAYERS:
-        # Weight-only INT4 also supports nn.Linear only. Conv / LayerNorm
-        # layers pinned to INT4 stay in FP32 (or FP16 below) rather than
-        # crashing torchao, which has no 4-bit conv / normalization kernels.
+        # Weight-only INT4 also supports nn.Linear only.
         if isinstance(targets[name], nn.Linear):
             quantize_(targets[name], int4_config)
     for name in FP16_LAYERS:
         targets[name].half()
+        _attach_fp16_boundary_hooks(targets[name])
     # FP32 layers are left untouched.
 
     covered = set(INT8_LAYERS) | set(INT4_LAYERS) | set(FP16_LAYERS) | set(FP32_LAYERS)
@@ -162,9 +281,8 @@ def apply_bitlens_plan(model: nn.Module) -> nn.Module:
 
 
 if __name__ == "__main__":
-    # model = torch.load("{script_name}.pt", map_location="cpu")  # your nn.Module
+    # model = torch.load({f"{script_name}.pt"!r}, map_location="cpu", weights_only=True)
     # model = apply_bitlens_plan(model)
-    # torch.jit.save(torch.jit.script(model), "{script_name}_bitlens.pt")
     print("Point the commented lines at your model checkpoint to apply the plan.")
 '''
 
@@ -172,46 +290,124 @@ if __name__ == "__main__":
 def generate_onnxruntime_config(
     profile: BitLensProfile,
     plan: Optional[Dict[str, str]] = None,
-    default_precision: str = "INT8",
+    default_precision: str = "W8A8",
 ) -> str:
-    """ONNX Runtime quantize_static script with per-node precision overrides."""
-    buckets = _plan_buckets(profile, plan, default_precision)
+    """ONNX Runtime quantize_static script with CalibrationDataReader and validated node exclusions."""
+    default_norm = normalize_precision(default_precision)
+    buckets = _plan_buckets(profile, plan, default_norm)
     exclude_nodes = buckets["FP16"] + buckets["FP32"]
-    model_file = profile.model_name.lower().replace(" ", "_")
+    model_file = _safe_filename_stem(profile.model_name)
+    safe_name = _safe_comment(profile.model_name)
     input_sig = ", ".join(str(s) for s in profile.input_shape[1:])
+    input_model = f"{model_file}.onnx"
+    output_model = f"{model_file}_w8a8.onnx"
 
-    return f'''"""BitLens ONNX Runtime static quantization plan for {profile.model_name}.
+    return f'''"""BitLens ONNX Runtime static quantization plan for {safe_name}.
 
-Generated by bitlens export_config. INT8 layers are quantized statically with
+Generated by bitlens export_config. W8A8 layers are quantized statically with
 QDQ format and per-channel weight axes; layers pinned to FP16/FP32 are
-excluded from integer quantization. INT4 nodes are listed separately for
-MatMulNBits weight-only quantization where the runtime supports it.
+excluded from integer quantization via ONNX graph node resolution. W4A8 /
+W4A4 nodes are listed separately for MatMulNBits weight-only quantization
+where the runtime supports it.
 """
+from typing import Dict, Iterable, List, Optional
 import numpy as np
+import onnx
+import onnxruntime as ort
 import onnxruntime.quantization as rtq
-from onnxruntime.quantization import QuantFormat, QuantType
+from onnxruntime.quantization import CalibrationDataReader, QuantFormat, QuantType
 
-INPUT_MODEL = "{model_file}.onnx"
-OUTPUT_MODEL = "{model_file}_int8.onnx"
+MODEL_NAME = {profile.model_name!r}
+INPUT_MODEL = {input_model!r}
+OUTPUT_MODEL = {output_model!r}
 CALIBRATION_FILE = "calibration.npy"  # float32 array of shape (N, {input_sig})
 
-# Layers kept out of integer quantization (BitLens FP16/FP32 pins).
-NODES_TO_EXCLUDE = {_py_list(exclude_nodes)}
+# BitLens layer names kept out of integer quantization (FP16/FP32 pins).
+LAYER_EXCLUSIONS = {_py_list(exclude_nodes)}
 # Weight-only INT4 candidates (onnxruntime >= 1.16, MatMulNBits kernels).
-INT4_NODES = {_py_list(buckets["INT4"])}
+W4_CANDIDATE_NODES = {_py_list(buckets["W4A8"] + buckets["W4A4"])}
 
 
-def quantize() -> None:
-    calibration = np.load(CALIBRATION_FILE).astype(np.float32)
+class BitLensCalibrationReader(CalibrationDataReader):
+    """Stream single-sample or batched calibration arrays to onnxruntime.quantization."""
+
+    def __init__(self, input_name: str, samples: np.ndarray) -> None:
+        self._input_name = input_name
+        self._samples = np.asarray(samples, dtype=np.float32)
+        self._index = 0
+
+    def get_next(self) -> Optional[Dict[str, np.ndarray]]:
+        if self._index >= self._samples.shape[0]:
+            return None
+        sample = self._samples[self._index : self._index + 1]
+        self._index += 1
+        return {{self._input_name: sample}}
+
+    def rewind(self) -> None:
+        self._index = 0
+
+
+def resolve_ort_nodes_to_exclude(
+    model_path: str,
+    layer_names: Iterable[str],
+    *,
+    strict: bool = True,
+) -> List[str]:
+    """Map BitLens layer names to actual ONNX node names present in ``model_path``."""
+    targets = list(layer_names)
+    if not targets:
+        return []
+    onnx_model = onnx.load(model_path, load_external_data=False)
+    graph_nodes = [n.name for n in onnx_model.graph.node if n.name]
+    matched: List[str] = []
+    unmatched: List[str] = []
+    for name in targets:
+        hits = [
+            node_name
+            for node_name in graph_nodes
+            if node_name == name
+            or node_name.endswith(f"/{{name}}")
+            or f"/{{name}}/" in node_name
+            or node_name.replace(".", "/") == name.replace(".", "/")
+        ]
+        if not hits:
+            unmatched.append(name)
+        else:
+            for hit in hits:
+                if hit not in matched:
+                    matched.append(hit)
+    if unmatched and strict:
+        raise ValueError(
+            f"BitLens exclusion names {{unmatched}} did not match any named ONNX nodes in {{model_path!r}}. "
+            f"Available ONNX node names: {{graph_nodes[:12]}}"
+        )
+    return matched
+
+
+def quantize(
+    input_model: str = INPUT_MODEL,
+    output_model: str = OUTPUT_MODEL,
+    calibration_data: Optional[np.ndarray] = None,
+    *,
+    strict_exclusions: bool = True,
+) -> None:
+    if calibration_data is None:
+        calibration_data = np.load(CALIBRATION_FILE, allow_pickle=False).astype(np.float32)
+    sess = ort.InferenceSession(input_model, providers=["CPUExecutionProvider"])
+    input_name = sess.get_inputs()[0].name
+    reader = BitLensCalibrationReader(input_name, calibration_data[:128])
+    nodes_to_exclude = resolve_ort_nodes_to_exclude(
+        input_model, LAYER_EXCLUSIONS, strict=strict_exclusions
+    )
     rtq.quantize_static(
-        model_input=INPUT_MODEL,
-        model_output=OUTPUT_MODEL,
-        calibration_data=[calibration[i : i + 1] for i in range(min(128, calibration.shape[0]))],
+        model_input=input_model,
+        model_output=output_model,
+        calibration_data_reader=reader,
         quant_format=QuantFormat.QDQ,
         activation_type=QuantType.QInt8,
         weight_type=QuantType.QInt8,
         per_channel=True,
-        nodes_to_exclude=NODES_TO_EXCLUDE,
+        nodes_to_exclude=nodes_to_exclude,
         extra_options={{"ActivationSymmetric": True, "WeightSymmetric": True}},
     )
 
@@ -222,33 +418,26 @@ if __name__ == "__main__":
 '''
 
 
-def generate_tflitemicro_config(
+def generate_tflitemicro_header(
     profile: BitLensProfile,
     plan: Optional[Dict[str, str]] = None,
-    default_precision: str = "INT8",
+    default_precision: str = "W8A8",
 ) -> str:
-    """TFLite Micro conversion script plus a CMSIS-NN arena C header."""
-    buckets = _plan_buckets(profile, plan, default_precision)
-    peak_sram = _arena_size_bytes(profile, default_precision)
-    arena = max(4096, int(peak_sram * 1.25))
-    arena = (arena + 1023) // 1024 * 1024  # 1.25x safety margin, whole KB
-    flash_int8 = sum(layer.metrics_by_precision["INT8"].flash_bytes for layer in profile.layers)
-    if plan:
-        flash_plan = sum(
-            layer.metrics_by_precision[
-                plan.get(layer.name, default_precision)
-            ].flash_bytes
-            for layer in profile.layers
-        )
-    else:
-        flash_plan = flash_int8
-    model_file = profile.model_name.lower().replace(" ", "_")
+    """Generate the companion C header sizing the TFLite Micro tensor arena."""
+    default_norm = normalize_precision(default_precision)
+    resolved = _resolve_plan(profile, plan, default_norm)
+    peak_sram = _arena_size_bytes(profile, plan, default_norm)
+    arena = _arena_aligned_bytes(peak_sram)
+    flash_w8a8 = sum(_layer_flash_sram(layer, "W8A8")[0] for layer in profile.layers)
+    flash_plan = sum(_layer_flash_sram(layer, mode)[0] for layer, mode in resolved)
+    safe_name = _safe_comment(profile.model_name)
 
-    c_header = f'''/* BitLens CMSIS-NN / TFLite Micro arena config for {profile.model_name}.
- * Generated by bitlens export_config. Memory solve:
- *   peak activation SRAM at {default_precision}: {peak_sram} bytes
- *   flash at full INT8: {flash_int8} bytes
- *   flash under the current plan: {flash_plan} bytes
+    return f'''/* BitLens CMSIS-NN / TFLite Micro arena config for {safe_name}.
+ * Generated by bitlens export_config. Estimated single-inference memory solve:
+ *   estimated peak activation SRAM ({default_norm} default): {peak_sram} bytes
+ *   estimated flash at full W8A8: {flash_w8a8} bytes
+ *   estimated flash under current plan: {flash_plan} bytes
+ * Note: TFLite Micro runtime scratchpad/interpreter overhead is not included.
  */
 #ifndef BITLENS_ARENA_CONFIG_H
 #define BITLENS_ARENA_CONFIG_H
@@ -256,27 +445,67 @@ def generate_tflitemicro_config(
 /* 1.25x safety margin over the profiled peak, rounded up to whole KB. */
 #define BITLENS_TENSOR_ARENA_SIZE ({arena // 1024} * 1024)
 
-#if defined(__GNUC__)
-__attribute__((aligned(16)))
+/* Portable 16-byte alignment for CMSIS-NN / TFLite Micro SIMD kernels. */
+#ifndef BITLENS_ALIGN16
+#  if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#    define BITLENS_ALIGN16 _Alignas(16)
+#  elif defined(__cplusplus) && __cplusplus >= 201103L
+#    define BITLENS_ALIGN16 alignas(16)
+#  elif defined(__GNUC__) || defined(__clang__)
+#    define BITLENS_ALIGN16 __attribute__((aligned(16)))
+#  elif defined(_MSC_VER)
+#    define BITLENS_ALIGN16 __declspec(align(16))
+#  else
+#    error "Unsupported compiler: define BITLENS_ALIGN16 for 16-byte tensor arena alignment."
+#  endif
 #endif
+
+BITLENS_ALIGN16
 static unsigned char bitlens_tensor_arena[BITLENS_TENSOR_ARENA_SIZE];
 
 #endif /* BITLENS_ARENA_CONFIG_H */
 '''
 
-    python_part = f'''"""BitLens TFLite Micro conversion for {profile.model_name}.
+
+def generate_tflitemicro_config(
+    profile: BitLensProfile,
+    plan: Optional[Dict[str, str]] = None,
+    default_precision: str = "W8A8",
+    *,
+    companion_header: Optional[str] = None,
+) -> str:
+    """Pure Python TFLite Micro conversion script (paired with generate_tflitemicro_header)."""
+    default_norm = normalize_precision(default_precision)
+    buckets = _plan_buckets(profile, plan, default_norm)
+    peak_sram = _arena_size_bytes(profile, plan, default_norm)
+    arena = _arena_aligned_bytes(peak_sram)
+    resolved = _resolve_plan(profile, plan, default_norm)
+    flash_plan = sum(_layer_flash_sram(layer, mode)[0] for layer, mode in resolved)
+    model_file = _safe_filename_stem(profile.model_name)
+    safe_name = _safe_comment(profile.model_name)
+    tflite_out = f"{model_file}_int8.tflite"
+    header_out = companion_header or f"{model_file}_arena.h"
+    safe_header_doc = _safe_comment(header_out)
+
+    return f'''"""BitLens TFLite Micro conversion for {safe_name}.
 
 Generated by bitlens export_config. Runs full-integer post-training
-quantization with a representative calibration set. TFLite Micro kernels are
-INT8-first: layers BitLens pinned to INT4 fall back to INT8 here (flash
-savings materialize only on runtimes with 4-bit kernel support) and FP16
-layers use the float16 conversion path.
+quantization with a representative calibration set. Pair with the
+companion C header {safe_header_doc} generated via --runtime tflitemicro -o.
 """
+from pathlib import Path
 import numpy as np
 import tensorflow as tf
 
+MODEL_NAME = {profile.model_name!r}
 FP16_LAYERS = {_py_list(buckets["FP16"])}
-INT4_PINNED_LAYERS = {_py_list(buckets["INT4"])}  # quantized as INT8 in TFLM
+W4A8_PINNED_LAYERS = {_py_list(buckets["W4A8"])}
+W4A4_PINNED_LAYERS = {_py_list(buckets["W4A4"])}
+ESTIMATED_PEAK_SRAM_BYTES = {peak_sram}
+BITLENS_TENSOR_ARENA_BYTES = {arena}
+ESTIMATED_FLASH_PLAN_BYTES = {flash_plan}
+OUTPUT_TFLITE = {tflite_out!r}
+COMPANION_HEADER = {header_out!r}
 
 
 def representative_dataset(calibration: np.ndarray):
@@ -293,33 +522,23 @@ def convert(model, calibration: np.ndarray) -> bytes:
     converter.inference_input_type = tf.int8
     converter.inference_output_type = tf.int8
     tflite_model = converter.convert()
-    with open("{model_file}_int8.tflite", "wb") as fh:
-        fh.write(tflite_model)
-    # Pair this with bitlens_arena_config.h:
-    #   BITLENS_TENSOR_ARENA_SIZE = {arena // 1024} KB
+    Path(OUTPUT_TFLITE).write_bytes(tflite_model)
     return tflite_model
 
 
 if __name__ == "__main__":
-    # model = build_model()          # your tf.Module / keras model
-    # calibration = np.load("calibration.npy")
-    # convert(model, calibration)
-    print("Point the commented lines at your model and calibration data.")
-'''
-
-    separator = (
-        "\n\n# " + "-" * 76 + "\n"
-        "# bitlens_arena_config.h (save alongside the script)\n"
-        "# " + "-" * 76 + "\n"
+    print(
+        f"Ready to convert {{MODEL_NAME}} -> {{OUTPUT_TFLITE}}; "
+        f"pair with {{COMPANION_HEADER}} (arena={{BITLENS_TENSOR_ARENA_BYTES}} B)"
     )
-    return python_part + separator + c_header
+'''
 
 
 def export_config(
     profile: BitLensProfile,
     runtime: str = "torchao",
     plan: Optional[Dict[str, str]] = None,
-    default_precision: str = "INT8",
+    default_precision: str = "W8A8",
     output: Optional[str | Path] = None,
 ) -> str:
     """Generate a ready-to-run quantization config for one runtime.
@@ -334,29 +553,41 @@ def export_config(
         Optional mapping of layer name to precision mode. Layers missing from
         the plan use ``default_precision``.
     default_precision:
-        Fallback precision mode (default ``"INT8"``).
+        Fallback precision mode (default ``"W8A8"``).
     output:
-        Optional file path; when given the config is written there.
+        Optional file path; when given the config is written there. For
+        ``tflitemicro``, the companion C arena header is also written beside it.
 
     Returns
     -------
     str
-        The generated config file contents.
+        The generated Python config script contents.
     """
     if runtime not in SUPPORTED_RUNTIMES:
         raise ValueError(
             f"Unknown runtime {runtime!r}; expected one of {SUPPORTED_RUNTIMES}"
         )
+    out_path = Path(output) if output else None
+    header_path = out_path.with_name(f"{out_path.stem}_arena.h") if out_path else None
     if runtime == "torchao":
         text = generate_torchao_config(profile, plan, default_precision)
     elif runtime == "onnxruntime":
         text = generate_onnxruntime_config(profile, plan, default_precision)
     else:
-        text = generate_tflitemicro_config(profile, plan, default_precision)
-    if output:
-        out = Path(output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
+        text = generate_tflitemicro_config(
+            profile,
+            plan,
+            default_precision,
+            companion_header=header_path.name if header_path else None,
+        )
+    if out_path:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding="utf-8")
+        if runtime == "tflitemicro" and header_path is not None:
+            header_path.write_text(
+                generate_tflitemicro_header(profile, plan, default_precision),
+                encoding="utf-8",
+            )
     return text
 
 
