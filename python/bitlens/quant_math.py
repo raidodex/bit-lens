@@ -36,8 +36,33 @@ ZERO_INFLATION_FRACTION = 0.20
 #: Number of histogram bins per tensor distribution.
 HISTOGRAM_BINS = 128
 
-#: Bit-width of each precision mode.
-PRECISION_BITS: Dict[str, int] = {"FP32": 32, "FP16": 16, "INT8": 8, "INT4": 4}
+#: Bit-width of weights and activations for each canonical or legacy mode.
+PRECISION_WEIGHT_BITS: Dict[str, int] = {
+    "FP32": 32,
+    "FP16": 16,
+    "W8A8": 8,
+    "W4A8": 4,
+    "W4A4": 4,
+    "INT8": 8,
+    "INT4": 4,
+}
+PRECISION_ACTIVATION_BITS: Dict[str, int] = {
+    "FP32": 32,
+    "FP16": 16,
+    "W8A8": 8,
+    "W4A8": 8,
+    "W4A4": 4,
+    "INT8": 8,
+    "INT4": 4,
+}
+PRECISION_BITS: Dict[str, int] = dict(PRECISION_WEIGHT_BITS)
+
+
+def _ensure_finite(arr: np.ndarray) -> np.ndarray:
+    """Validate that all array elements are finite (reject NaN and Inf)."""
+    if arr.size > 0 and not np.all(np.isfinite(arr)):
+        raise ValueError("Tensor contains non-finite (NaN or Inf) values")
+    return arr
 
 
 # ---------------------------------------------------------------------------
@@ -45,18 +70,20 @@ PRECISION_BITS: Dict[str, int] = {"FP32": 32, "FP16": 16, "INT8": 8, "INT4": 4}
 # ---------------------------------------------------------------------------
 
 def excess_kurtosis(x: np.ndarray) -> float:
-    """Population excess kurtosis of a flattened tensor.
+    """Scale-invariant population excess kurtosis of a flattened tensor.
 
-    ``K = (1/N * sum((x - mu)^4)) / (sigma^2 + eps)^2 - 3``. A Gaussian has
-    ``K ~= 0``; heavy tailed tensors with sparse large spikes have ``K >> 0``.
+    Standardizes by ``sigma`` prior to the 4th power so very small-magnitude
+    tensors keep their exact tail kurtosis without denominator distortion.
     """
-    xf = np.asarray(x, dtype=np.float64).ravel()
+    xf = _ensure_finite(np.asarray(x, dtype=np.float64).ravel())
     if xf.size == 0:
         return 0.0
     mu = float(xf.mean())
-    var = float(xf.var())
-    m4 = float(np.mean(np.power(xf - mu, 4)))
-    return m4 / ((var * var) + EPS) - 3.0
+    std = float(xf.std())
+    if std <= 1e-12:
+        return 0.0
+    z = (xf - mu) / std
+    return float(np.mean(np.power(z, 4)) - 3.0)
 
 
 def robust_median_abs(abs_x: np.ndarray) -> Tuple[float, float]:
@@ -94,7 +121,7 @@ def outlier_ratio(x: np.ndarray) -> float:
     from :func:`robust_median_abs`, so zero-inflated post-ReLU tensors are
     measured over their non-zero support instead of spiking on the zero mass.
     """
-    xf = np.asarray(x, dtype=np.float64).ravel()
+    xf = _ensure_finite(np.asarray(x, dtype=np.float64).ravel())
     if xf.size == 0:
         return 0.0
     abs_x = np.abs(xf)
@@ -115,7 +142,7 @@ def basic_stats(x: np.ndarray) -> Dict[str, float]:
     normalization (``ddof=0``). The returned dictionary keys mirror the
     ``TensorDistribution`` fields of :mod:`bitlens.schema`.
     """
-    xf = np.asarray(x, dtype=np.float64).ravel()
+    xf = _ensure_finite(np.asarray(x, dtype=np.float64).ravel())
     if xf.size == 0:
         return {
             "min": 0.0, "max": 0.0, "abs_max": 0.0, "mean": 0.0, "std": 0.0,
@@ -147,7 +174,7 @@ def histogram_128(x: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     constant tensors are widened to ``[c - 0.5, c + 0.5]`` so the edges stay
     strictly increasing.
     """
-    xf = np.asarray(x, dtype=np.float64).ravel()
+    xf = _ensure_finite(np.asarray(x, dtype=np.float64).ravel())
     lo = float(xf.min()) if xf.size else 0.0
     hi = float(xf.max()) if xf.size else 0.0
     if hi <= lo:
@@ -171,7 +198,7 @@ def is_outlier_sensitive(activation_outlier_ratio: float, activation_kurtosis: f
 
 def quantize_fp16(t: np.ndarray) -> np.ndarray:
     """Simulate IEEE-754 binary16 storage by a round-trip through float16."""
-    return np.asarray(t, dtype=np.float32).astype(np.float16).astype(np.float32)
+    return _ensure_finite(np.asarray(t, dtype=np.float32)).astype(np.float16).astype(np.float32)
 
 
 def quantize_symmetric_per_channel(
@@ -186,7 +213,7 @@ def quantize_symmetric_per_channel(
     Returns ``(dequantized_tensor, per_channel_scales)``. All-zero channels get
     a unit scale so they round-trip to exactly zero instead of dividing by 0.
     """
-    xf = np.asarray(t, dtype=np.float32)
+    xf = _ensure_finite(np.asarray(t, dtype=np.float32))
     q_max = 2 ** (bits - 1) - 1
     if xf.ndim == 0:
         xf = xf.reshape(1)
@@ -229,24 +256,24 @@ def quantize_symmetric_per_tensor(
 def quantize_asymmetric_per_tensor(
     t: np.ndarray, bits: int
 ) -> Tuple[np.ndarray, float, int]:
-    """Asymmetric (zero-point) per-tensor quantization for activations.
+    """Asymmetric (zero-point) per-tensor quantization with guaranteed zero.
 
-    Implements ``q_min = 0``, ``q_max = 2^bits - 1``,
-    ``s = (max(T) - min(T)) / (q_max - q_min + eps)``,
-    ``z = clamp(round(-min(T) / s), q_min, q_max)`` and
-    ``T_hat = s * (clamp(round(T / s) + z, q_min, q_max) - z)``.
-
-    Returns ``(dequantized_tensor, scale, zero_point)``. Constant tensors
-    round-trip exactly (the value is fully representable by the zero point).
+    Extends ``[lo, hi]`` to ``[min(lo, 0.0), max(hi, 0.0)]`` so floating-point
+    ``0.0`` always lands cleanly inside ``0 .. 2^bits - 1``. Rejects NaN/Inf.
     """
-    xf = np.asarray(t, dtype=np.float64)
+    xf = _ensure_finite(np.asarray(t, dtype=np.float64))
+    if xf.size == 0:
+        return np.asarray(t, dtype=np.float32).copy(), 1.0, 0
+    if bits not in (4, 8):
+        raise ValueError(f"Unsupported integer bit-width: {bits}")
     q_min = 0
     q_max = 2 ** bits - 1
-    lo = float(xf.min())
-    hi = float(xf.max())
-    if hi <= lo:
-        return np.asarray(t, dtype=np.float32).copy(), 1.0, q_min
-    scale = (hi - lo) / (q_max - q_min + EPS)
+    lo = min(float(xf.min()), 0.0)
+    hi = max(float(xf.max()), 0.0)
+    span = hi - lo
+    if span <= 1e-12:
+        return np.zeros_like(xf, dtype=np.float32), 1.0, q_min
+    scale = span / float(q_max)
     zero_point = int(np.clip(np.round(-lo / scale), q_min, q_max))
     codes = np.clip(np.round(xf / scale) + zero_point, q_min, q_max)
     dequant = (codes - zero_point) * scale
@@ -365,9 +392,9 @@ def recommend_precision(
     if sensitive:
         if activation_sqnr_int8_db < 22.0:
             return "FP16", REC_SMOOTHQUANT
-        return "INT8", REC_OUTLIER_INT8
+        return "W8A8", REC_OUTLIER_INT8
     if weight_sqnr_int4_db < 14.0:
-        return "INT8", REC_KEEP_INT8
+        return "W8A8", REC_KEEP_INT8
     if weight_sqnr_int4_db >= 20.0 and activation_sqnr_int8_db >= 28.0:
-        return "INT4", REC_W4A8
-    return "INT8", REC_W8A8
+        return "W4A8", REC_W4A8
+    return "W8A8", REC_W8A8

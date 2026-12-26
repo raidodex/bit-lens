@@ -23,7 +23,8 @@
  */
 
 import {
-  PRECISION_BITS,
+  PRECISION_ACTIVATION_BITS,
+  PRECISION_WEIGHT_BITS,
   type BitLensProfile,
   type HardwareTargetSpec,
   type LayerProfile,
@@ -36,9 +37,14 @@ export type PrecisionMap = Record<number, PrecisionMode>;
 const ceilDiv = (value: number, divisor: number): number =>
   Math.ceil(value / divisor);
 
-/** Output channels of a layer: axis 0 of the weight tensor. */
+/** Output channels of a layer: axis 0 of Conv/Linear weights or axis 1 of ConvTranspose. */
 export function layerOutChannels(layer: LayerProfile): number {
-  return layer.weightDist.shape.length > 0 ? layer.weightDist.shape[0] : 0;
+  const shape = layer.weightDist.shape;
+  if (shape.length === 0) return 0;
+  if (layer.moduleType.startsWith("ConvTranspose") && shape.length >= 2) {
+    return shape[1];
+  }
+  return shape[0];
 }
 
 /** True for 1D normalization weights (LayerNorm / BN / GN gammas). */
@@ -48,17 +54,16 @@ export function isPerTensorWeight(layer: LayerProfile): boolean {
 
 /** Total activation elements (input + output) of one layer, exact. */
 export function layerActivationElements(layer: LayerProfile): number {
-  const int8 = layer.metricsByPrecision.INT8;
-  return int8 ? int8.workingSramBytes : layer.activationDist.numElements * 2;
+  const w8 = layer.metricsByPrecision.W8A8 ?? layer.metricsByPrecision.W4A8;
+  return w8 ? w8.workingSramBytes : layer.activationDist.numElements * 2;
 }
 
 /** Flash bytes for one layer's weights at the given mode. */
 export function layerFlashBytes(layer: LayerProfile, mode: PrecisionMode): number {
-  const bits = PRECISION_BITS[mode];
+  const bits = PRECISION_WEIGHT_BITS[mode];
   const base = ceilDiv(layer.paramCount * bits, 8);
   // 1D normalization weights quantize per-tensor: one 4-byte FP32 scale
-  // instead of one per output channel, keeping INT8 below FP16 below FP32
-  // for normalization layers.
+  // instead of one per output channel.
   const overhead =
     bits === 8 || bits === 4
       ? isPerTensorWeight(layer)
@@ -70,7 +75,7 @@ export function layerFlashBytes(layer: LayerProfile, mode: PrecisionMode): numbe
 
 /** Working-set SRAM bytes for one layer at the given activation mode. */
 export function layerSramBytes(layer: LayerProfile, mode: PrecisionMode): number {
-  const bits = PRECISION_BITS[mode];
+  const bits = PRECISION_ACTIVATION_BITS[mode];
   return ceilDiv(layerActivationElements(layer) * bits, 8);
 }
 
@@ -109,10 +114,16 @@ export function computeBudget(
   let peakName = "";
   let sqnrWeighted = 0;
   let flopTotal = 0;
-  const modeCounts: Record<PrecisionMode, number> = { FP32: 0, FP16: 0, INT8: 0, INT4: 0 };
+  const modeCounts: Record<PrecisionMode, number> = {
+    FP32: 0,
+    FP16: 0,
+    W8A8: 0,
+    W4A8: 0,
+    W4A4: 0,
+  };
 
   for (const layer of profile.layers) {
-    const mode = precisionMap[layer.index] ?? "INT8";
+    const mode = precisionMap[layer.index] ?? "W8A8";
     modeCounts[mode] += 1;
     totalFlash += layerFlashBytes(layer, mode);
     fp32Flash += layerFlashBytes(layer, "FP32");
@@ -207,12 +218,17 @@ export const PRECISION_CLASSES: Record<PrecisionMode, { pill: string; dot: strin
     dot: "bg-cyan-400",
     text: "text-cyan-300",
   },
-  INT8: {
+  W8A8: {
     pill: "bg-emerald-950 text-emerald-300 border-emerald-800",
     dot: "bg-emerald-400",
     text: "text-emerald-300",
   },
-  INT4: {
+  W4A8: {
+    pill: "bg-violet-950 text-violet-300 border-violet-700",
+    dot: "bg-violet-400",
+    text: "text-violet-300",
+  },
+  W4A4: {
     pill: "bg-amber-950 text-amber-300 border-amber-800",
     dot: "bg-amber-400",
     text: "text-amber-300",

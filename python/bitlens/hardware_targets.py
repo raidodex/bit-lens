@@ -16,7 +16,7 @@ STM32F4_CORTEX_M4 = HardwareTargetSpec(
     name="STM32F4 / Cortex-M4 (512 KB Flash / 128 KB SRAM)",
     max_flash_bytes=512 * 1024,
     max_sram_bytes=128 * 1024,
-    supported_precisions=["FP32", "INT8", "INT4"],
+    supported_precisions=["FP32", "W8A8", "W4A8", "W4A4"],
 )
 
 STM32H7_CORTEX_M7 = HardwareTargetSpec(
@@ -24,7 +24,7 @@ STM32H7_CORTEX_M7 = HardwareTargetSpec(
     name="STM32H7 / Cortex-M7 (2 MB Flash / 1 MB SRAM)",
     max_flash_bytes=2 * 1024 * 1024,
     max_sram_bytes=1 * 1024 * 1024,
-    supported_precisions=["FP32", "FP16", "INT8", "INT4"],
+    supported_precisions=["FP32", "FP16", "W8A8", "W4A8", "W4A4"],
 )
 
 ESP32S3_AI_SOC = HardwareTargetSpec(
@@ -32,7 +32,7 @@ ESP32S3_AI_SOC = HardwareTargetSpec(
     name="ESP32-S3 AI SoC (8 MB Flash / 512 KB SRAM)",
     max_flash_bytes=8 * 1024 * 1024,
     max_sram_bytes=512 * 1024,
-    supported_precisions=["FP32", "FP16", "INT8", "INT4"],
+    supported_precisions=["FP32", "FP16", "W8A8", "W4A8", "W4A4"],
 )
 
 RASPBERRY_PI_ZERO_2W = HardwareTargetSpec(
@@ -40,7 +40,7 @@ RASPBERRY_PI_ZERO_2W = HardwareTargetSpec(
     name="Raspberry Pi Zero 2W (64 MB Budget / 16 MB Arena)",
     max_flash_bytes=64 * 1024 * 1024,
     max_sram_bytes=16 * 1024 * 1024,
-    supported_precisions=["FP32", "FP16", "INT8", "INT4"],
+    supported_precisions=["FP32", "FP16", "W8A8", "W4A8", "W4A4"],
 )
 
 JETSON_ORIN_NANO = HardwareTargetSpec(
@@ -48,7 +48,7 @@ JETSON_ORIN_NANO = HardwareTargetSpec(
     name="Edge GPU / Jetson Orin Nano (Custom Budget)",
     max_flash_bytes=256 * 1024 * 1024,
     max_sram_bytes=64 * 1024 * 1024,
-    supported_precisions=["FP32", "FP16", "INT8", "INT4"],
+    supported_precisions=["FP32", "FP16", "W8A8", "W4A8", "W4A4"],
 )
 
 #: All built-in targets keyed by id.

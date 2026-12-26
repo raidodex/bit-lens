@@ -1,19 +1,28 @@
 # Security Policy
 
-## Supported Versions
-| Component | Status | Notes |
-|---|---|---|
-| `python/bitlens` `1.0.x` | Supported | Local Python/PyTorch/ONNX profiling package |
-| `bit-lens-v1.vercel.app` (Web Studio) | Supported | Zero-backend static Next.js client application |
-
-## Trust Boundaries & Checkpoint Loading
-- **Model File Loading (`bitlens profile`):** Full PyTorch `.pt` / `.pth` / `.ckpt` module files use Python `pickle`, which can execute arbitrary code when deserialized from an untrusted source.
-- Starting with this branch, `bitlens profile` attempts `weights_only=True` deserialization by default and **blocks full pickled `nn.Module` deserialization unless `--trust-pickle` is explicitly passed**. Using `weights_only=True` reduces arbitrary pickle code-execution exposure, but does not make arbitrary untrusted `.pt`/`.pth` checkpoints safe against residual denial-of-service or memory-corruption risks in PyTorch deserialization.
-- When inspecting third-party or community weights, prefer `.onnx` conversion (`load_onnx_as_module`) or inspect architecture Python source directly and pass the instantiated `nn.Module` via `bitlens.profile(model, sample_input)`.
-- **Browser Processing:** Uploaded `.bitlens.json` profiles are parsed strictly in-browser; model weights never leave your machine and zero uploaded model data is sent to any backend server.
-
 ## Reporting a Vulnerability
-Please report security issues privately via email rather than opening a public issue:
-- **Email:** `raido.dex@gmail.com`
-- **Subject:** `[SECURITY][BitLens] Brief description`
-- Include reproduction steps, sample non-sensitive payload details, and your environment (`Python`/`PyTorch`/`OS` version). Expect an initial acknowledgment within 72 hours.
+
+Please **do not** open a public GitHub issue for security vulnerabilities in BitLens.
+
+Report security issues privately via GitHub Security Advisories for `raidodex/bit-lens` (`Security -> Advisories -> Report a vulnerability`) or by emailing `raido.dex@gmail.com`. Include reproduction steps, sample non-sensitive inputs if relevant, and BitLens version/commit details.
+
+---
+
+## Security Architecture & Boundaries
+
+BitLens is designed as a local/offline profiler and zero-backend web workbench:
+
+1. **PyTorch Checkpoint Loading (`--trust-pickle` Gate):**
+   - PyTorch `.pt` / `.pth` / `.ckpt` files can execute arbitrary code when deserialized via Python `pickle` (`weights_only=False`).
+   - `bitlens profile` attempts safe tensor deserialization (`weights_only=True`) first and **refuses** full pickled `nn.Module` deserialization unless you explicitly pass `--trust-pickle`. Note that `weights_only=True` still carries residual DoS/memory-corruption cautions in upstream PyTorch documentation; only profile checkpoints from sources you trust, or export models to ONNX / pass an instantiated `nn.Module` in Python.
+2. **ONNX External-Data Loading Guard (`onnx >= 1.21.0`):**
+   - `bitlens` requires `onnx >= 1.21.0` and performs a strict two-phase load (`load_external_data=False`, followed by inspecting all graph/subgraph `TensorProto.EXTERNAL` locations) before loading external weights.
+   - Absolute paths, Windows drive/UNC paths, NUL bytes, `..` traversal, missing files, and symlinks resolving outside the model's directory are rejected before `load_external_data_for_model()` reads external files.
+3. **NumPy Calibration Data (`allow_pickle=False`):**
+   - `--calibration-data` accepts `.npy` / `.npz` archives strictly with `allow_pickle=False` and validates finite tensor values and shape rank before calibration.
+4. **Standalone HTML Report Generation (`html_bundler.py`):**
+   - All profile and target metadata inserted into static HTML is escaped (`html.escape(..., quote=True)`), target IDs resolve through an explicit allowlist, embedded JSON escapes `<`, `>`, `&`, U+2028, and U+2029, and client-side table/legend DOM updates use `document.createElement` + `textContent` rather than `innerHTML`.
+5. **TFLite Micro Exporter Separation (`config_export.py` & Studio Exporter):**
+   - TFLite Micro exports emit pure, syntactically valid Python conversion scripts separately from companion CMSIS-NN `_arena.h` C headers so generated `.py` scripts never contain raw C declarations.
+6. **Client-Side Web Workbench (`ProfileDropzone`):**
+   - Uploaded `.bitlens.json` profiles are parsed strictly in-browser with no network upload, capped at 50 MB, and validated for schema version, finite distributions, non-negative counts/sizes, and unique layer indices.

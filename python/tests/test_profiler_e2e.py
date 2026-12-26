@@ -99,55 +99,50 @@ class TestProfilerEndToEnd:
         assert norm_layer.activation_dist.num_elements == 32
         assert norm_layer.activation_dist.shape == [32]
 
-    def test_all_four_precisions_present(self, toy_profile) -> None:
+    def test_all_precisions_present(self, toy_profile) -> None:
         for layer in toy_profile.layers:
             metrics = layer.metrics_by_precision
-            assert set(metrics.keys()) == {"FP32", "FP16", "INT8", "INT4"}
+            assert set(metrics.keys()) == {"FP32", "FP16", "W8A8", "W4A8", "W4A4"}
             assert metrics["FP32"].weight_sqnr_db == 80.0
             assert metrics["FP16"].weight_sqnr_db > 40.0
             # Monotone degradation on stochastic weights.
-            assert metrics["INT8"].weight_sqnr_db >= metrics["INT4"].weight_sqnr_db
+            assert metrics["W8A8"].weight_sqnr_db >= metrics["W4A8"].weight_sqnr_db
+            assert metrics["W4A8"].weight_sqnr_db == pytest.approx(metrics["W4A4"].weight_sqnr_db)
+            assert metrics["W4A8"].activation_sqnr_db == pytest.approx(metrics["W8A8"].activation_sqnr_db)
         conv = next(l for l in toy_profile.layers if l.module_type == "Conv2d")
         assert (
-            conv.metrics_by_precision["INT8"].weight_sqnr_db
-            > conv.metrics_by_precision["INT4"].weight_sqnr_db
+            conv.metrics_by_precision["W8A8"].weight_sqnr_db
+            > conv.metrics_by_precision["W4A8"].weight_sqnr_db
         )
 
     def test_layernorm_gamma_quantizes_per_tensor(self, toy_profile) -> None:
         norm_layer = next(l for l in toy_profile.layers if l.name == "norm")
-        # The gamma histogram is a real distribution (std ~0.08), not a
-        # delta spike at 1.0, and per-tensor symmetric quantization shows
-        # honest degradation: INT4 is rough, INT8 stays serviceable.
         assert 0.04 < norm_layer.weight_dist.std < 0.2
         assert norm_layer.weight_dist.min < 1.0 < norm_layer.weight_dist.max
-        assert norm_layer.metrics_by_precision["INT4"].weight_sqnr_db < 20.0
-        assert norm_layer.metrics_by_precision["INT8"].weight_sqnr_db > 20.0
+        assert norm_layer.metrics_by_precision["W4A4"].weight_sqnr_db < 20.0
+        assert norm_layer.metrics_by_precision["W8A8"].weight_sqnr_db > 20.0
 
     def test_layernorm_flash_monotone(self, toy_profile) -> None:
         norm_layer = next(l for l in toy_profile.layers if l.name == "norm")
         metrics = norm_layer.metrics_by_precision
-        # 32-element gamma: INT8 = 32 + 4 = 36 B, INT4 = 16 + 4 = 20 B,
-        # both below FP16 (64 B) and FP32 (128 B).
-        assert metrics["INT8"].flash_bytes == 36
-        assert metrics["INT4"].flash_bytes == 20
-        assert metrics["INT8"].flash_bytes < metrics["FP16"].flash_bytes
+        assert metrics["W8A8"].flash_bytes == 36
+        assert metrics["W4A8"].flash_bytes == 20
+        assert metrics["W4A4"].flash_bytes == 20
+        assert metrics["W8A8"].flash_bytes < metrics["FP16"].flash_bytes
         assert metrics["FP16"].flash_bytes < metrics["FP32"].flash_bytes
 
     def test_flash_formula_matches_schema(self, toy_profile) -> None:
         for layer in toy_profile.layers:
             c_out = layer.weight_dist.shape[0]
             ndim = len(layer.weight_dist.shape)
-            for mode in ("FP32", "FP16", "INT8", "INT4"):
+            for mode in ("FP32", "FP16", "W8A8", "W4A8", "W4A4"):
                 expected = weight_flash_bytes(layer.param_count, mode, c_out, weight_ndim=ndim)
                 assert layer.metrics_by_precision[mode].flash_bytes == expected
 
     def test_sram_formula_matches_schema(self, toy_profile) -> None:
         for layer in toy_profile.layers:
-            # Total activation elements are recoverable exactly from the INT8
-            # working set (ceil(N * 8 / 8) == N for integer N).
-            total_elements = layer.metrics_by_precision["INT8"].working_sram_bytes
-            for mode in ("FP32", "FP16", "INT8", "INT4"):
-                bits = {"FP32": 32, "FP16": 16, "INT8": 8, "INT4": 4}[mode]
+            total_elements = layer.metrics_by_precision["W8A8"].working_sram_bytes
+            for mode in ("FP32", "FP16", "W8A8", "W4A8", "W4A4"):
                 expected = working_sram_bytes(0, total_elements, mode)
                 assert layer.metrics_by_precision[mode].working_sram_bytes == expected
 
@@ -158,22 +153,20 @@ class TestProfilerEndToEnd:
         assert toy_profile.total_flops == sum(l.flops for l in toy_profile.layers)
         assert toy_profile.input_shape == [1, 3, 64, 64]
         assert toy_profile.default_hardware_target == "stm32h7-1mb"
-        assert toy_profile.schema_version == "1.0.0"
+        assert toy_profile.schema_version == "1.1.0"
 
     def test_outlier_flag_propagates(self, toy_profile) -> None:
-        # ReLU activations on gaussian-ish input are well behaved here, but the
-        # flag machinery must still produce a boolean for every layer.
         assert all(isinstance(l.is_outlier_sensitive, bool) for l in toy_profile.layers)
         assert all(l.recommendation_note for l in toy_profile.layers)
 
     def test_json_round_trip(self, toy_profile, tmp_path: Path) -> None:
         text = profile_to_json_string(toy_profile)
         data = json.loads(text)
-        assert data["schemaVersion"] == "1.0.0"
+        assert data["schemaVersion"] == "1.1.0"
         assert len(data["layers"]) == 4
         layer = data["layers"][0]
         assert layer["name"] == "stem.0"
-        assert set(layer["metricsByPrecision"].keys()) == {"FP32", "FP16", "INT8", "INT4"}
+        assert set(layer["metricsByPrecision"].keys()) == {"FP32", "FP16", "W8A8", "W4A8", "W4A4"}
         assert "p00_1" in layer["weightDist"]
         assert "p00_1" in layer["activationDist"]
 
@@ -181,7 +174,7 @@ class TestProfilerEndToEnd:
         bitlens_profile(ToyConvNet(), torch.randn(1, 3, 64, 64), export=str(out))
         reloaded = json.loads(out.read_text())
         assert reloaded["modelName"] == "ToyConvNet"
-        assert reloaded["schemaVersion"] == "1.0.0"
+        assert reloaded["schemaVersion"] == "1.1.0"
 
     def test_gradients_untouched(self) -> None:
         model = ToyConvNet()
@@ -207,7 +200,7 @@ class TestProfilerEndToEnd:
     def test_recommendation_never_contradicts_outlier_flag(self, toy_profile) -> None:
         for layer in toy_profile.layers:
             if layer.is_outlier_sensitive:
-                assert layer.recommended_precision in ("INT8", "FP16")
+                assert layer.recommended_precision in ("W8A8", "FP16")
                 assert layer.recommendation_note != (
                     "Safe for INT4 Weights + INT8 Activations (W4A8)"
                 )
@@ -240,11 +233,11 @@ class TestCalibrationBatchDecoupling:
         # SRAM must be normalized by 1 / B: identical to the B = 1 profile.
         for b16, b1 in zip(batch_profile.layers, toy_profile.layers):
             assert (
-                b16.metrics_by_precision["INT8"].working_sram_bytes
-                == b1.metrics_by_precision["INT8"].working_sram_bytes
+                b16.metrics_by_precision["W8A8"].working_sram_bytes
+                == b1.metrics_by_precision["W8A8"].working_sram_bytes
             )
         stem0 = batch_profile.layers[0]
-        assert stem0.metrics_by_precision["INT8"].working_sram_bytes == 3 * 64 * 64 + 16 * 32 * 32
+        assert stem0.metrics_by_precision["W8A8"].working_sram_bytes == 3 * 64 * 64 + 16 * 32 * 32
 
     def test_flops_and_input_shape_are_single_inference(self, batch_profile, toy_profile) -> None:
         assert batch_profile.total_flops == toy_profile.total_flops
@@ -277,9 +270,9 @@ class TestHtmlBundler:
         out = tmp_path / "report.html"
         write_standalone_html(toy_profile, out, target_id="stm32h7-1mb")
         html = out.read_text()
-        # Segmented FP32 | FP16 | INT8 | INT4 pill bar in the inspector.
+        # Segmented FP32 | FP16 | W8A8 | W4A8 | W4A4 pill bar in the inspector.
         assert 'id="mode-pills"' in html
-        for mode in ("FP32", "FP16", "INT8", "INT4"):
+        for mode in ("FP32", "FP16", "W8A8", "W4A8", "W4A4"):
             assert f'data-mode="{mode}"' in html
         # INT8 grids stride every 4th of 256 codes; INT4 keeps all 16.
         assert "1:4 stride shown" in html
@@ -311,7 +304,7 @@ class TestHtmlBundler:
         )
         html = bundle_standalone_html(doc)
         assert "</script>x" not in html
-        assert "<\\/script>x" in html
+        assert "\\u003c/script\\u003ex" in html
 
 
 class TestConfigExport:
@@ -328,11 +321,17 @@ class TestConfigExport:
         assert "QuantFormat.QDQ" in text
         assert "per_channel=True" in text
 
-    def test_tflitemicro_config_structure(self, toy_profile) -> None:
-        text = export_config(toy_profile, runtime="tflitemicro")
-        assert "BITLENS_TENSOR_ARENA_SIZE" in text
+    def test_tflitemicro_config_structure(self, toy_profile, tmp_path: Path) -> None:
+        from bitlens.config_export import generate_tflitemicro_header
+
+        out_py = tmp_path / "tflm_export.py"
+        text = export_config(toy_profile, runtime="tflitemicro", output=out_py)
+        assert "BITLENS_TENSOR_ARENA_BYTES" in text
         assert "representative_dataset" in text
         assert "tf.lite.TFLiteConverter" in text
+        header = generate_tflitemicro_header(toy_profile)
+        assert "BITLENS_TENSOR_ARENA_SIZE" in header
+        assert (tmp_path / "tflm_export_arena.h").read_text(encoding="utf-8") == header
 
     def test_plan_overrides(self, toy_profile) -> None:
         plan = recommended_plan(toy_profile)
@@ -362,7 +361,7 @@ class TestConfigExport:
         assert norm.weight_dist.p00_1 == pytest.approx(
             next(l for l in toy_profile.layers if l.name == "norm").weight_dist.p00_1
         )
-        assert norm.metrics_by_precision["INT8"].flash_bytes == 36
+        assert norm.metrics_by_precision["W8A8"].flash_bytes == 36
         text = export_config(reloaded, runtime="torchao")
         assert "stem.0" in text
 
@@ -502,8 +501,8 @@ class TestDemoOutlierShowcase:
         # Genuine systematic outlier channel, not a zero-inflation artifact.
         assert head["activationDist"]["outlierRatio"] > 25.0
         assert head["activationDist"]["kurtosis"] > 18.0
-        # Outlier-sensitive layers are never sent to INT4.
-        assert head["recommendedPrecision"] == "INT8"
+        # Outlier-sensitive layers are never sent to W4A8/W4A4.
+        assert head["recommendedPrecision"] == "W8A8"
         assert head["recommendationNote"].startswith("Outlier-Sensitive Activations")
 
         notes = {l["recommendationNote"] for l in doc["layers"]}

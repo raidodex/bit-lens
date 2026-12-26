@@ -11,7 +11,8 @@
 
 import { useCallback, useEffect, useState, type RefObject } from "react";
 import { PRELOADED_MODELS } from "@/data/preloaded-profiles";
-import { parseBitLensProfile, type BitLensProfile } from "@/types/bitlens-schema";
+import { parseProfileJsonText, validateProfileFile } from "@/lib/upload-validation";
+import type { BitLensProfile } from "@/types/bitlens-schema";
 
 import { FileUp, FolderOpen, RefreshCw } from "lucide-react";
 
@@ -40,19 +41,19 @@ export function ProfileDropzone({
         onError(`"${file.name}" is not a .bitlens.json profile.`);
         return;
       }
+      const sizeErr = validateProfileFile({ name: file.name, size: file.size });
+      if (sizeErr) {
+        onError(sizeErr);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
-        try {
-          const raw: unknown = JSON.parse(String(reader.result));
-          const result = parseBitLensProfile(raw);
-          if (!result.ok || !result.profile) {
-            onError(result.error ?? "The profile could not be parsed.");
-            return;
-          }
-          onLoadProfile(result.profile, file.name);
-        } catch (err) {
-          onError(`JSON parse error: ${err instanceof Error ? err.message : "unknown"}`);
+        const result = parseProfileJsonText(String(reader.result));
+        if (!result.ok || !result.profile) {
+          onError(result.error ?? "The profile could not be parsed.");
+          return;
         }
+        onLoadProfile(result.profile, file.name);
       };
       reader.onerror = () => onError("The file could not be read.");
       reader.readAsText(file);

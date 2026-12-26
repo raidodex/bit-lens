@@ -63,7 +63,7 @@ export function LayerFlamegraphCanvas({
   const layerData = useMemo(
     () =>
       profile.layers.map((layer) => {
-        const mode = precisionMap[layer.index] ?? "INT8";
+        const mode = precisionMap[layer.index] ?? "W8A8";
         return {
           layer,
           mode,

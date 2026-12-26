@@ -65,7 +65,7 @@ export default function BitLensStudioPage() {
     () => profile.layers.find((l) => l.index === selectedLayerIndex) ?? profile.layers[0],
     [profile, selectedLayerIndex],
   );
-  const selectedMode = precisionMap[selectedLayer?.index ?? 0] ?? "INT8";
+  const selectedMode = precisionMap[selectedLayer?.index ?? 0] ?? "W8A8";
 
   useEffect(() => {
     if (!toast) return;
@@ -114,7 +114,7 @@ export default function BitLensStudioPage() {
       )} / ${fmtBytes(target.maxFlashBytes)}, peak SRAM ${fmtBytes(
         result.finalPeakSramBytes,
       )}, network ${fmtDb(result.finalNetworkSqnrDb)}${
-        result.converged ? "" : " (budget unreachable at INT4, consider smaller input)"
+        result.converged ? "" : " (budget unreachable at W4A4, consider smaller input)"
       }`,
     );
     setToast({
@@ -197,8 +197,9 @@ export default function BitLensStudioPage() {
                 {fmtCompact(profile.totalFlops)} FLOPs / input [{profile.inputShape.join(", ")}]
               </span>
               <span>
-                modes: FP32 {budget.modeCounts.FP32} / FP16 {budget.modeCounts.FP16} / INT8{" "}
-                {budget.modeCounts.INT8} / INT4 {budget.modeCounts.INT4}
+                modes: FP32 {budget.modeCounts.FP32} / FP16 {budget.modeCounts.FP16} / W8A8{" "}
+                {budget.modeCounts.W8A8} / W4A8 {budget.modeCounts.W4A8} / W4A4{" "}
+                {budget.modeCounts.W4A4}
               </span>
               {solverSummary && <span className="text-[#3fd8f0]">{solverSummary}</span>}
             </div>

@@ -14,7 +14,9 @@ const files = [
   "src/lib/budget-calculator.ts",
   "src/lib/pareto-optimizer.ts",
   "src/lib/config-generators.ts",
+  "src/lib/upload-validation.ts",
   "tests/studio-lib.test.ts",
+  "tests/order12-regressions.test.ts",
 ].map((rel) => path.join(root, rel));
 
 const compilerOptions = {
@@ -63,7 +65,10 @@ function rewriteImports(dir) {
 }
 
 rewriteImports(outDir);
-const testFile = path.join(outDir, "tests", "studio-lib.test.js");
-const res = spawnSync(process.execPath, ["--test", testFile], { stdio: "inherit" });
+const testFiles = [
+  path.join(outDir, "tests", "studio-lib.test.js"),
+  path.join(outDir, "tests", "order12-regressions.test.js"),
+];
+const res = spawnSync(process.execPath, ["--test", ...testFiles], { stdio: "inherit" });
 fs.rmSync(outDir, { recursive: true, force: true });
 process.exit(res.status ?? 1);

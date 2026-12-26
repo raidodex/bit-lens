@@ -15,6 +15,7 @@ the dual histograms are visible immediately. Drop the file on any machine
 
 from __future__ import annotations
 
+import html as _html
 from pathlib import Path
 
 from .hardware_targets import get_target
@@ -97,8 +98,9 @@ _TEMPLATE = r"""<!DOCTYPE html>
       <div class="pills" id="mode-pills" role="tablist" aria-label="Precision mode">
         <button type="button" data-mode="FP32">FP32</button>
         <button type="button" data-mode="FP16">FP16</button>
-        <button type="button" data-mode="INT8" class="on">INT8</button>
-        <button type="button" data-mode="INT4">INT4</button>
+        <button type="button" data-mode="W8A8" class="on">W8A8</button>
+        <button type="button" data-mode="W4A8">W4A8</button>
+        <button type="button" data-mode="W4A4">W4A4</button>
       </div>
     </div>
     <div class="canvases">
@@ -128,22 +130,54 @@ _TEMPLATE = r"""<!DOCTYPE html>
   var tbody = document.querySelector('#layers tbody');
   var autoSelectRow = null;  // first outlier-sensitive layer
   var fallbackRow = null;    // layer 0
+  function appendCell(row, text, className, color) {
+    var td = document.createElement('td');
+    td.textContent = String(text);
+    if (className) { td.className = className; }
+    if (color) { td.style.color = color; }
+    row.appendChild(td);
+    return td;
+  }
+  function metricFor(layer, mode) {
+    var mbp = layer.metricsByPrecision || {};
+    if (mbp[mode]) return mbp[mode];
+    if (mode === 'W8A8' && mbp.INT8) return mbp.INT8;
+    if (mode === 'W4A4' && mbp.INT4) return mbp.INT4;
+    if (mode === 'W4A8' && mbp.INT4 && mbp.INT8) {
+      return {
+        weightSqnrDb: mbp.INT4.weightSqnrDb,
+        activationSqnrDb: mbp.INT8.activationSqnrDb,
+        combinedSqnrDb: Math.min(mbp.INT4.weightSqnrDb, mbp.INT8.activationSqnrDb),
+        flashBytes: mbp.INT4.flashBytes,
+        workingSramBytes: mbp.INT8.workingSramBytes
+      };
+    }
+    return mbp.FP32;
+  }
   profile.layers.forEach(function (layer) {
-    var m8 = layer.metricsByPrecision.INT8, m4 = layer.metricsByPrecision.INT4;
+    var m8 = metricFor(layer, 'W8A8'), m4 = metricFor(layer, 'W4A4');
     var tr = document.createElement('tr');
-    tr.innerHTML =
-      '<td>' + layer.index + '</td>' +
-      '<td>' + layer.name + '</td>' +
-      '<td style="color:#64748b">' + layer.moduleType + '</td>' +
-      '<td>' + fmtInt(layer.paramCount) + '</td>' +
-      '<td>' + layer.activationDist.outlierRatio.toFixed(1) + '</td>' +
-      '<td>' + layer.activationDist.kurtosis.toFixed(1) + '</td>' +
-      '<td class="' + cls(m8.combinedSqnrDb, 30, 18) + '">' + fmtDb(m8.combinedSqnrDb) + '</td>' +
-      '<td class="' + cls(m4.combinedSqnrDb, 30, 18) + '">' + fmtDb(m4.combinedSqnrDb) + '</td>' +
-      '<td>' + fmtKb(m8.flashBytes) + '</td>' +
-      '<td class="note" title="' + layer.recommendationNote + '">' +
-        (layer.isOutlierSensitive ? '<span class="pill o">outlier</span> ' : '') +
-        layer.recommendationNote + '</td>';
+    appendCell(tr, layer.index);
+    appendCell(tr, layer.name);
+    appendCell(tr, layer.moduleType, '', '#64748b');
+    appendCell(tr, fmtInt(layer.paramCount));
+    appendCell(tr, layer.activationDist.outlierRatio.toFixed(1));
+    appendCell(tr, layer.activationDist.kurtosis.toFixed(1));
+    appendCell(tr, fmtDb(m8.combinedSqnrDb), cls(m8.combinedSqnrDb, 30, 18));
+    appendCell(tr, fmtDb(m4.combinedSqnrDb), cls(m4.combinedSqnrDb, 30, 18));
+    appendCell(tr, fmtKb(m8.flashBytes));
+    var noteTd = document.createElement('td');
+    noteTd.className = 'note';
+    noteTd.title = String(layer.recommendationNote || '');
+    if (layer.isOutlierSensitive) {
+      var pill = document.createElement('span');
+      pill.className = 'pill o';
+      pill.textContent = 'outlier';
+      noteTd.appendChild(pill);
+      noteTd.appendChild(document.createTextNode(' '));
+    }
+    noteTd.appendChild(document.createTextNode(String(layer.recommendationNote || '')));
+    tr.appendChild(noteTd);
     tr.addEventListener('click', function () {
       document.querySelectorAll('#layers tr.sel').forEach(function (r) { r.classList.remove('sel'); });
       tr.classList.add('sel');
@@ -248,49 +282,59 @@ _TEMPLATE = r"""<!DOCTYPE html>
   }
 
   function gridAsymmetric(min, max, bits) {
+    var lo = Math.min(min, 0);
+    var hi = Math.max(max, 0);
     var qmax = Math.pow(2, bits) - 1;
-    var s = (max - min) / (qmax + 1e-8);
-    var z = Math.max(0, Math.min(qmax, Math.round(-min / s)));
+    var span = hi - lo;
+    if (span <= 1e-12) return [0];
+    var s = span / qmax;
+    var z = Math.max(0, Math.min(qmax, Math.round(-lo / s)));
     var stride = bits === 8 ? 4 : 1;
     var out = [], k;
     for (k = 0; k <= qmax; k += stride) out.push((k - z) * s);
     return out;
   }
 
-  var BITS = { FP32: 32, FP16: 16, INT8: 8, INT4: 4 };
+  var W_BITS = { FP32: 32, FP16: 16, W8A8: 8, W4A8: 4, W4A4: 4 };
+  var A_BITS = { FP32: 32, FP16: 16, W8A8: 8, W4A8: 8, W4A4: 4 };
   var ACCENT = { FP32: 'rgba(148,163,184,0.5)', FP16: 'rgba(56,189,248,0.55)',
-                 INT8: 'rgba(52,211,153,0.6)', INT4: 'rgba(251,191,36,0.6)' };
+                 W8A8: 'rgba(52,211,153,0.6)', W4A8: 'rgba(167,139,250,0.65)',
+                 W4A4: 'rgba(251,191,36,0.6)' };
 
   function inspectLayer(layer) {
     var panel = document.getElementById('inspect');
     panel.style.display = 'block';
     document.getElementById('i-title').textContent =
       '[' + layer.index + '] ' + layer.name + ' (' + layer.moduleType + ')';
-    var mode = document.body.dataset.mode || 'INT8';
-    var bits = BITS[mode];
+    var mode = document.body.dataset.mode || 'W8A8';
+    var wBits = W_BITS[mode] || 8;
+    var aBits = A_BITS[mode] || 8;
     var wd = layer.weightDist, ad = layer.activationDist;
     var wLevels = [], aLevels = [];
-    if (bits === 8 || bits === 4) {
-      wLevels = gridSymmetric(wd.absMax, bits);
-      aLevels = gridAsymmetric(ad.min, ad.max, bits);
-    }
+    if (wBits === 8 || wBits === 4) { wLevels = gridSymmetric(wd.absMax, wBits); }
+    if (aBits === 8 || aBits === 4) { aLevels = gridAsymmetric(ad.min, ad.max, aBits); }
     drawHistogram(document.getElementById('c-w'), wd, wLevels, ACCENT[mode]);
     drawHistogram(document.getElementById('c-a'), ad, aLevels, ACCENT[mode]);
-    var m = layer.metricsByPrecision[mode];
-    var gridNote = bits === 8
-      ? ' | 256 levels, 1:4 stride shown'
-      : bits === 4 ? ' | 16 levels' : ' | float storage, no integer grid';
-    document.getElementById('l-w').innerHTML =
-      'mode <b style="color:#e2e8f0">' + mode + '</b> weight SQNR ' +
-      fmtDb(m.weightSqnrDb) + gridNote;
-    document.getElementById('l-a').innerHTML =
-      'mode <b style="color:#e2e8f0">' + mode + '</b> activation SQNR ' +
-      fmtDb(m.activationSqnrDb) + gridNote;
+    function renderLegend(elId, modeText, suffixText) {
+      var el = document.getElementById(elId);
+      while (el.firstChild) { el.removeChild(el.firstChild); }
+      el.appendChild(document.createTextNode('mode '));
+      var b = document.createElement('b');
+      b.style.color = '#e2e8f0';
+      b.textContent = String(modeText);
+      el.appendChild(b);
+      el.appendChild(document.createTextNode(suffixText));
+    }
+    var m = metricFor(layer, mode);
+    var wNote = wBits === 8 ? ' | 256 levels, 1:4 stride shown' : wBits === 4 ? ' | 16 levels' : ' | float storage, no integer grid';
+    var aNote = aBits === 8 ? ' | 256 levels, 1:4 stride shown' : aBits === 4 ? ' | 16 levels' : ' | float storage, no integer grid';
+    renderLegend('l-w', mode, ' weight SQNR ' + fmtDb(m.weightSqnrDb) + wNote);
+    renderLegend('l-a', mode, ' activation SQNR ' + fmtDb(m.activationSqnrDb) + aNote);
   }
 
   // Precision pills + column-header shortcuts all route through setMode.
   function updatePillHighlight() {
-    var mode = document.body.dataset.mode || 'INT8';
+    var mode = document.body.dataset.mode || 'W8A8';
     document.querySelectorAll('#mode-pills button').forEach(function (b) {
       b.classList.toggle('on', b.dataset.mode === mode);
     });
@@ -307,12 +351,12 @@ _TEMPLATE = r"""<!DOCTYPE html>
     b.addEventListener('click', function () { setMode(b.dataset.mode); });
   });
 
-  // click column headers SQNR i8 / SQNR i4 to switch the grid mode
+  // click column headers SQNR w8a8 / SQNR w4a4 to switch the grid mode
   var heads = document.querySelectorAll('#layers th');
-  heads[6].title = 'click to render INT8 grids';
-  heads[7].title = 'click to render INT4 grids';
-  heads[6].addEventListener('click', function () { setMode('INT8'); });
-  heads[7].addEventListener('click', function () { setMode('INT4'); });
+  heads[6].title = 'click to render W8A8 grids';
+  heads[7].title = 'click to render W4A4 grids';
+  heads[6].addEventListener('click', function () { setMode('W8A8'); });
+  heads[7].addEventListener('click', function () { setMode('W4A4'); });
   window.addEventListener('resize', function () {
     var sel = document.querySelector('#layers tr.sel');
     if (sel) { sel.click(); }
@@ -331,21 +375,32 @@ _TEMPLATE = r"""<!DOCTYPE html>
 """
 
 
+def _escape_json_for_html_script(payload: str) -> str:
+    """Escape characters that could terminate or alter an embedded HTML script block."""
+    return (
+        payload.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
 def bundle_standalone_html(profile: BitLensProfile, target_id: str | None = None) -> str:
     """Render the standalone single-file HTML report for a profile."""
-    payload = profile_to_json_string(profile, indent=1)
-    # Neutralize accidental </script> terminators inside the JSON payload.
-    payload = payload.replace("</", "<\\/")
+    payload = _escape_json_for_html_script(profile_to_json_string(profile, indent=1))
     html = _TEMPLATE.replace("__BITLENS_PROFILE__", payload)
     if target_id:
         target = get_target(target_id)
-        badge = (
+        safe_target_id = _html.escape(target.id, quote=True)
+        badge = _html.escape(
             f"{target.name}: flash budget {(target.max_flash_bytes / 1024):.0f} KB, "
-            f"SRAM budget {(target.max_sram_bytes / 1024):.0f} KB"
+            f"SRAM budget {(target.max_sram_bytes / 1024):.0f} KB",
+            quote=True,
         )
         html = html.replace(
             'id="m-target"></span>',
-            f'id="m-target" title="{badge}">{target_id}</span>',
+            f'id="m-target" title="{badge}">{safe_target_id}</span>',
         )
     return html
 

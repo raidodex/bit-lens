@@ -102,52 +102,105 @@ _DIST_FIELD_MAP = {
 }
 
 
-def _dist_from_json(raw: dict) -> "TensorDistribution":
+def _dist_from_json(raw: dict, where: str) -> "TensorDistribution":
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: expected distribution object")
+    shape = raw.get("shape")
+    if not isinstance(shape, list) or not shape or not all(isinstance(s, int) and s >= 0 for s in shape):
+        raise ValueError(f"{where}.shape: expected non-empty list of non-negative integers")
+    bins = raw.get("histogramBins")
+    counts = raw.get("histogramCounts")
+    if not isinstance(bins, list) or len(bins) != 129:
+        raise ValueError(f"{where}.histogramBins: expected 129 edges")
+    if not isinstance(counts, list) or len(counts) != 128 or not all(isinstance(c, int) and c >= 0 for c in counts):
+        raise ValueError(f"{where}.histogramCounts: expected 128 non-negative counts")
+    if int(raw.get("numElements", -1)) < 0:
+        raise ValueError(f"{where}.numElements: expected >= 0")
     return TensorDistribution(**{_DIST_FIELD_MAP[k]: v for k, v in raw.items() if k in _DIST_FIELD_MAP})
 
 
 def _load_profile(path: Path) -> BitLensProfile:
-    """Rebuild a BitLensProfile from a ``.bitlens.json`` document."""
+    """Rebuild and validate a BitLensProfile from a ``.bitlens.json`` document."""
     import json
+    from .memory_planner import normalize_precision
+    from .schema import LayerProfile, PrecisionMetrics, SUPPORTED_SCHEMA_VERSIONS
 
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if data.get("schemaVersion") != "1.0.0":
+    if not isinstance(data, dict):
+        console.print("[red]Profile root must be a JSON object[/red]")
+        raise typer.Exit(code=2)
+    version = data.get("schemaVersion")
+    if version not in SUPPORTED_SCHEMA_VERSIONS:
         console.print(
-            f"[red]schemaVersion {data.get('schemaVersion')!r} is not supported "
-            "(expected 1.0.0)[/red]"
+            f"[red]schemaVersion {version!r} is not supported "
+            f"(expected one of {SUPPORTED_SCHEMA_VERSIONS})[/red]"
         )
         raise typer.Exit(code=2)
-    from .schema import (
-        LayerProfile,
-        PrecisionMetrics,
-    )
+    if not isinstance(data.get("modelName"), str) or not data["modelName"].strip():
+        console.print("[red]modelName must be a non-empty string[/red]")
+        raise typer.Exit(code=2)
+    raw_layers = data.get("layers")
+    if not isinstance(raw_layers, list) or not raw_layers:
+        console.print("[red]Profile contains no layers[/red]")
+        raise typer.Exit(code=2)
 
     layers = []
-    for raw in data.get("layers", []):
-        layers.append(
-            LayerProfile(
-                index=int(raw["index"]),
-                name=raw["name"],
-                module_type=raw["moduleType"],
-                param_count=int(raw["paramCount"]),
-                flops=int(raw["flops"]),
-                weight_dist=_dist_from_json(raw["weightDist"]),
-                activation_dist=_dist_from_json(raw["activationDist"]),
-                metrics_by_precision={
-                    mode: PrecisionMetrics(
-                        weight_sqnr_db=m["weightSqnrDb"],
-                        activation_sqnr_db=m["activationSqnrDb"],
-                        combined_sqnr_db=m["combinedSqnrDb"],
-                        flash_bytes=m["flashBytes"],
-                        working_sram_bytes=m["workingSramBytes"],
-                    )
-                    for mode, m in raw["metricsByPrecision"].items()
-                },
-                is_outlier_sensitive=bool(raw["isOutlierSensitive"]),
-                recommended_precision=raw["recommendedPrecision"],
-                recommendation_note=raw["recommendationNote"],
+    seen_indices = set()
+    try:
+        for i, raw in enumerate(raw_layers):
+            idx = int(raw["index"])
+            if idx < 0 or idx in seen_indices:
+                raise ValueError(f"layers[{i}].index={idx} invalid or duplicate")
+            seen_indices.add(idx)
+            param_count = int(raw["paramCount"])
+            flops = int(raw["flops"])
+            if param_count < 0 or flops < 0:
+                raise ValueError(f"layers[{i}] negative paramCount or flops")
+            rec_prec = normalize_precision(raw["recommendedPrecision"])
+            raw_metrics = raw["metricsByPrecision"]
+            parsed_metrics: dict[str, PrecisionMetrics] = {}
+            for k, m in raw_metrics.items():
+                norm_k = normalize_precision(k)
+                flash_b = int(m["flashBytes"])
+                sram_b = int(m["workingSramBytes"])
+                if flash_b < 0 or sram_b < 0:
+                    raise ValueError(f"layers[{i}].metricsByPrecision.{k} negative bytes")
+                parsed_metrics[norm_k] = PrecisionMetrics(
+                    weight_sqnr_db=float(m["weightSqnrDb"]),
+                    activation_sqnr_db=float(m["activationSqnrDb"]),
+                    combined_sqnr_db=float(m["combinedSqnrDb"]),
+                    flash_bytes=flash_b,
+                    working_sram_bytes=sram_b,
+                )
+            if "W4A8" not in parsed_metrics and "W4A4" in parsed_metrics and "W8A8" in parsed_metrics:
+                m4 = parsed_metrics["W4A4"]
+                m8 = parsed_metrics["W8A8"]
+                parsed_metrics["W4A8"] = PrecisionMetrics(
+                    weight_sqnr_db=m4.weight_sqnr_db,
+                    activation_sqnr_db=m8.activation_sqnr_db,
+                    combined_sqnr_db=min(m4.weight_sqnr_db, m8.activation_sqnr_db),
+                    flash_bytes=m4.flash_bytes,
+                    working_sram_bytes=m8.working_sram_bytes,
+                )
+            layers.append(
+                LayerProfile(
+                    index=idx,
+                    name=str(raw["name"]),
+                    module_type=str(raw["moduleType"]),
+                    param_count=param_count,
+                    flops=flops,
+                    weight_dist=_dist_from_json(raw["weightDist"], f"layers[{i}].weightDist"),
+                    activation_dist=_dist_from_json(raw["activationDist"], f"layers[{i}].activationDist"),
+                    metrics_by_precision=parsed_metrics,
+                    is_outlier_sensitive=bool(raw["isOutlierSensitive"]),
+                    recommended_precision=rec_prec,
+                    recommendation_note=str(raw["recommendationNote"]),
+                )
             )
-        )
+    except (KeyError, TypeError, ValueError) as exc:
+        console.print(f"[red]Invalid profile: {exc}[/red]")
+        raise typer.Exit(code=2)
+
     return BitLensProfile(
         model_name=data["modelName"],
         timestamp=data.get("timestamp", ""),
@@ -156,13 +209,23 @@ def _load_profile(path: Path) -> BitLensProfile:
         total_flops=int(data.get("totalFlops", 0)),
         default_hardware_target=data.get("defaultHardwareTarget", DEFAULT_TARGET_ID),
         layers=layers,
+        schema_version=str(version),
     )
 
 
 def _print_summary(profile: BitLensProfile, target_id: str) -> None:
     target = get_target(target_id)
-    flash = sum(l.metrics_by_precision["INT8"].flash_bytes for l in profile.layers)
-    peak_sram = max((l.metrics_by_precision["INT8"].working_sram_bytes for l in profile.layers), default=0)
+    flash = sum(
+        (l.metrics_by_precision.get("W8A8") or l.metrics_by_precision["INT8"]).flash_bytes
+        for l in profile.layers
+    )
+    peak_sram = max(
+        (
+            (l.metrics_by_precision.get("W8A8") or l.metrics_by_precision["INT8"]).working_sram_bytes
+            for l in profile.layers
+        ),
+        default=0,
+    )
     outlier_layers = [l for l in profile.layers if l.is_outlier_sensitive]
 
     header = Table.grid(padding=(0, 2))
@@ -174,12 +237,12 @@ def _print_summary(profile: BitLensProfile, target_id: str) -> None:
     header.add_row("flops", f"{profile.total_flops / 1e6:.1f}M")
     header.add_row("layers", str(len(profile.layers)))
     header.add_row(
-        "INT8 flash",
+        "W8A8 flash",
         f"{flash / 1024:.1f} KB / {target.max_flash_bytes / 1024:.0f} KB "
         + ("[green]within budget[/green]" if flash <= target.max_flash_bytes else "[red]over budget[/red]"),
     )
     header.add_row(
-        "INT8 peak SRAM",
+        "W8A8 peak SRAM",
         f"{peak_sram / 1024:.1f} KB / {target.max_sram_bytes / 1024:.0f} KB "
         + ("[green]within budget[/green]" if peak_sram <= target.max_sram_bytes else "[red]over budget[/red]"),
     )
@@ -195,10 +258,10 @@ def _print_summary(profile: BitLensProfile, target_id: str) -> None:
         radar.add_column("type")
         radar.add_column("Omega", justify="right")
         radar.add_column("kurtosis", justify="right")
-        radar.add_column("INT8 SQNR", justify="right")
+        radar.add_column("W8A8 SQNR", justify="right")
         radar.add_column("verdict", overflow="fold")
         for layer in outlier_layers[:8]:
-            m8 = layer.metrics_by_precision["INT8"]
+            m8 = layer.metrics_by_precision.get("W8A8") or layer.metrics_by_precision["INT8"]
             radar.add_row(
                 str(layer.index),
                 layer.name,
@@ -211,6 +274,35 @@ def _print_summary(profile: BitLensProfile, target_id: str) -> None:
         console.print(radar)
 
 
+def _load_calibration_array(path: Path, expected_shape: Optional[List[int]], device: str):
+    """Safely load a numeric calibration batch from `.npy` or `.npz` with pickle disabled."""
+    import numpy as np
+    import torch
+
+    suffix = path.suffix.lower()
+    if suffix not in (".npy", ".npz"):
+        raise typer.BadParameter(f"Calibration data must be .npy or .npz (got {suffix!r})")
+    loaded = np.load(str(path), allow_pickle=False)
+    if suffix == ".npz":
+        if not loaded.files:
+            raise typer.BadParameter(f"{path} is an empty .npz archive")
+        arr = np.asarray(loaded[loaded.files[0]], dtype=np.float32)
+        loaded.close()
+    else:
+        arr = np.asarray(loaded, dtype=np.float32)
+    if arr.size == 0 or not np.all(np.isfinite(arr)):
+        raise typer.BadParameter(f"{path} calibration array must be non-empty and finite")
+    if expected_shape and len(arr.shape) != len(expected_shape):
+        raise typer.BadParameter(
+            f"Calibration rank mismatch: got {list(arr.shape)}, expected rank {len(expected_shape)} (like {expected_shape})"
+        )
+    if expected_shape and tuple(arr.shape[1:]) != tuple(expected_shape[1:]):
+        raise typer.BadParameter(
+            f"Calibration feature shape mismatch: got {list(arr.shape)}, expected (*, {', '.join(str(d) for d in expected_shape[1:])})"
+        )
+    return torch.from_numpy(np.ascontiguousarray(arr)).to(device)
+
+
 @app.command()
 def profile(
     model: Path = typer.Argument(..., exists=True, readable=True, help="Path to a .pt/.pth nn.Module or .onnx graph"),
@@ -219,6 +311,18 @@ def profile(
     export: Optional[Path] = typer.Option(None, "--export", "-o", help="Write the .bitlens.json profile here"),
     html: Optional[Path] = typer.Option(None, "--html", help="Write a standalone single-file HTML report here"),
     device: str = typer.Option("cpu", "--device", help="Torch device for the calibration pass"),
+    calibration_data: Optional[Path] = typer.Option(
+        None,
+        "--calibration-data",
+        exists=True,
+        readable=True,
+        help="Optional .npy or .npz calibration batch (loaded safely with allow_pickle=False)",
+    ),
+    include_batchnorm: bool = typer.Option(
+        False,
+        "--include-batchnorm",
+        help="Also hook standalone BatchNorm1d/2d/3d modules alongside Conv/Linear/LayerNorm/GroupNorm",
+    ),
     trust_pickle: bool = typer.Option(
         False,
         "--trust-pickle",
@@ -238,14 +342,15 @@ def profile(
     if calibration_batch < 1:
         raise typer.BadParameter("--calibration-batch must be >= 1")
     if len(shape) >= 2:
-        # The batch dimension comes from --calibration-batch; the remaining
-        # dims describe one inference sample.
         shape[0] = calibration_batch
     loaded = _load_model(model, trust_pickle=trust_pickle)
-    with console.status(f"[cyan]Calibrating {model.name} on {device} (B={calibration_batch})...[/cyan]"):
+    with console.status(f"[cyan]Calibrating {model.name} on {device}...[/cyan]"):
         import torch
 
-        sample = torch.randn(*shape, device=device)
+        if calibration_data is not None:
+            sample = _load_calibration_array(calibration_data, shape, device)
+        else:
+            sample = torch.randn(*shape, device=device)
         doc = run_profile(
             loaded,
             sample,
@@ -254,6 +359,7 @@ def profile(
             target=target,
             device=device,
             model_name=model.stem,
+            include_batchnorm=include_batchnorm,
         )
     _print_summary(doc, target)
     if export:
@@ -376,6 +482,9 @@ def export_config_cmd(
     text = run_export(doc, runtime=runtime, plan=plan, output=str(output) if output else None)
     if output:
         console.print(f"[green]{runtime} config written to[/green] {output}")
+        if runtime == "tflitemicro":
+            header_out = output.with_name(f"{output.stem}_arena.h")
+            console.print(f"[green]TFLM C arena header written to[/green] {header_out}")
     else:
         from rich.syntax import Syntax
 
