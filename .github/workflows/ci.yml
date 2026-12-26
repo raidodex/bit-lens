@@ -79,6 +79,8 @@ jobs:
               meta_name = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")][0]
               meta = zf.read(meta_name).decode("utf-8")
               assert "Name: bitlens" in meta and "Version: 1.0.0" in meta
+              assert "Requires-Dist: typer>=0.9" in meta
+              assert "Requires-Dist: onnx>=1.21.0" in meta
               assert "Chrome DevTools for neural network quantization" in meta
           with tarfile.open(tarballs[0], "r:gz") as tf:
               pkg_info = [m for m in tf.getmembers() if m.name.endswith("/PKG-INFO")][0]

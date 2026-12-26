@@ -9,17 +9,6 @@ description = "Chrome DevTools for neural network quantization: per-layer weight
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Raido Dex", email = "raido.dex@gmail.com" }]
-
-[project.readme]
-content-type = "text/markdown"
-text = """
-# BitLens
-
-Chrome DevTools for neural network quantization: per-layer weight and activation profiling, SQNR simulation (`FP32`, `FP16`, `W8A8`, `W4A8`, `W4A4`), outlier radar, Flash and Peak SRAM planning for MCUs and edge devices, and production export configs for `torchao`, `onnxruntime`, and `TFLite Micro`.
-
-Package version (`1.0.0`) and `.bitlens.json` profile schema version (`1.1.0`) are versioned independently; see the authoritative project documentation in the repository root README:
-https://github.com/raidodex/bit-lens#readme
-"""
 keywords = [
     "quantization",
     "edge-ai",
@@ -51,6 +40,17 @@ dependencies = [
     "rich>=13.0",
     "typer>=0.9",
 ]
+
+[project.readme]
+content-type = "text/markdown"
+text = """
+# BitLens
+
+Chrome DevTools for neural network quantization: per-layer weight and activation profiling, SQNR simulation (`FP32`, `FP16`, `W8A8`, `W4A8`, `W4A4`), outlier radar, Flash and Peak SRAM planning for MCUs and edge devices, and production export configs for `torchao`, `onnxruntime`, and `TFLite Micro`.
+
+Package version (`1.0.0`) and `.bitlens.json` profile schema version (`1.1.0`) are versioned independently; see the authoritative project documentation in the repository root README:
+https://github.com/raidodex/bit-lens#readme
+"""
 
 [project.optional-dependencies]
 test = ["pytest>=7.0", "onnx>=1.21.0", "onnxruntime>=1.18.0"]
